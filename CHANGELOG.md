@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **C: hybrid sign-bytes builders check their lengths.** `qpqc_hybrid_sign_bytes_v1` and
+  `qpqc_hybrid_sign_bytes_v2` now refuse (QPQC_ERR, nothing allocated) a total length that
+  would wrap `size_t`, a part longer than the 4-byte length prefix can hold, a NULL buffer with a
+  non-zero length and NULL output pointers. Before, a caller passing such lengths got an
+  undersized buffer written past its end. The Go, Rust, JS, Python and Java builders already
+  refused these inputs. New regression cases in `c/test_vectors.c`.
+
 ### Documentation
 
 - **Reserved QoreChain domain strings.** `DESIGN.md` lists the prefixes QoreChain

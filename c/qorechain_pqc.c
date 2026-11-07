@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 
 /* liboqs draws all randomness from one process-global RNG, and the
  * deterministic sign path below switches that RNG to a zero filler for the
@@ -147,9 +148,24 @@ int qpqc_sign_bytes_version_for_applied(const char *chain_id, const char *const 
     return qpqc_sign_bytes_version_for(chain_id, best);
 }
 
+/* add_len adds b to *acc and refuses a sum that does not fit in size_t. */
+static int add_len(size_t *acc, size_t b) {
+    if (b > SIZE_MAX - *acc) return 0;
+    *acc += b;
+    return 1;
+}
+
+/* Each part is written behind a 4-byte big-endian length, as the chain does: a part longer than
+ * UINT32_MAX cannot be encoded and is refused instead of being truncated. */
+static int fits_u32(size_t n) { return (uint64_t)n <= UINT32_MAX; }
+
 int qpqc_hybrid_sign_bytes_v1(const uint8_t *b0, size_t b0_len, const uint8_t *auth, size_t auth_len,
                               uint8_t **out, size_t *out_len) {
-    size_t total = 8 + b0_len + auth_len;
+    if (!out || !out_len) return QPQC_ERR;
+    if ((b0_len && !b0) || (auth_len && !auth)) return QPQC_ERR;
+    if (!fits_u32(b0_len) || !fits_u32(auth_len)) return QPQC_ERR;
+    size_t total = 8;
+    if (!add_len(&total, b0_len) || !add_len(&total, auth_len)) return QPQC_ERR;
     uint8_t *buf = malloc(total ? total : 1);
     if (!buf) return QPQC_ERR;
     be32(buf, (uint32_t)b0_len); if (b0_len) memcpy(buf + 4, b0, b0_len);
@@ -161,9 +177,12 @@ int qpqc_hybrid_sign_bytes_v1(const uint8_t *b0, size_t b0_len, const uint8_t *a
 int qpqc_hybrid_sign_bytes_v2(const char *chain_id, size_t chain_id_len,
                               const uint8_t *b0, size_t b0_len, const uint8_t *auth, size_t auth_len,
                               uint8_t **out, size_t *out_len) {
-    if (!chain_id || chain_id_len == 0) return QPQC_ERR;
+    if (!chain_id || chain_id_len == 0 || !out || !out_len) return QPQC_ERR;
+    if ((b0_len && !b0) || (auth_len && !auth)) return QPQC_ERR;
+    if (!fits_u32(b0_len) || !fits_u32(auth_len)) return QPQC_ERR;
     const size_t dl = sizeof(QPQC_HYBRID_SIGN_BYTES_DOMAIN) - 1;
-    size_t total = dl + 8 + chain_id_len + 8 + b0_len + auth_len;
+    size_t total = dl + 16;
+    if (!add_len(&total, chain_id_len) || !add_len(&total, b0_len) || !add_len(&total, auth_len)) return QPQC_ERR;
     uint8_t *buf = malloc(total);
     if (!buf) return QPQC_ERR;
     size_t o = 0;

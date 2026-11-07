@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 
 static size_t unhex(const char *h, uint8_t *o, size_t cap) {
     if (!strcmp(h, "-")) return 0; /* empty message marker */
@@ -101,6 +102,16 @@ int main(int argc, char **argv) {
             qpqc_mldsa_verify(QPQC_MLDSA_DEFAULT, pk, pkl, v2, v2l, sig2, sl2) != 1 ||
             qpqc_mldsa_verify(QPQC_MLDSA_DEFAULT, pk, pkl, hb, hbl, sig2, sl2) == 1 ||
             qpqc_hybrid_sign_bytes(3, cid, strlen(cid), b0, 3, au, 2, &bad, &badl) != QPQC_ERR) rt = 0;
+        /* lengths that wrap size_t or do not fit the 4-byte prefix are refused, nothing is allocated */
+        {
+            uint8_t *w = NULL; size_t wl = 0;
+            if (qpqc_hybrid_sign_bytes_v1(b0, SIZE_MAX - 4, au, 8, &w, &wl) != QPQC_ERR || w ||
+                qpqc_hybrid_sign_bytes_v2(cid, strlen(cid), b0, SIZE_MAX - 8, au, 2, &w, &wl) != QPQC_ERR || w ||
+                qpqc_hybrid_sign_bytes_v2(cid, SIZE_MAX - 20, b0, 3, au, 2, &w, &wl) != QPQC_ERR || w ||
+                qpqc_hybrid_sign_bytes_v1(b0, (size_t)UINT32_MAX + 1, au, 2, &w, &wl) != QPQC_ERR || w ||
+                qpqc_hybrid_sign_bytes_v2(cid, strlen(cid), b0, 3, au, (size_t)UINT32_MAX + 1, &w, &wl) != QPQC_ERR || w ||
+                qpqc_hybrid_sign_bytes_v1(NULL, 3, au, 2, &w, &wl) != QPQC_ERR || w) rt = 0;
+        }
         /* version truth table */
         if (qpqc_sign_bytes_version_for("qorechain-vladi", 0) != QPQC_SIGN_BYTES_V1 ||
             qpqc_sign_bytes_version_for("qorechain-diana", 0) != QPQC_SIGN_BYTES_V1 ||
