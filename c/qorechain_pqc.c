@@ -16,12 +16,19 @@
  * callers in the same process are not protected. */
 static pthread_mutex_t qpqc_rng_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/* in_ok: an input buffer may be NULL only when its length is zero. Every entry
+ * point refuses a NULL buffer with a non-zero length, and NULL output pointers,
+ * with QPQC_ERR (verify: <0) before liboqs or OpenSSL dereferences them. */
+static int in_ok(const void *p, size_t n) { return p != NULL || n == 0; }
+
 int qpqc_mldsa_keygen(const char *alg, uint8_t **pk, size_t *pk_len, uint8_t **sk, size_t *sk_len) {
+    if (!alg || !pk || !pk_len || !sk || !sk_len) return QPQC_ERR;
+    *pk = NULL; *sk = NULL;
     OQS_SIG *s = OQS_SIG_new(alg);
     if (!s) return QPQC_ERR;
     *pk = malloc(s->length_public_key);
     *sk = malloc(s->length_secret_key);
-    if (!*pk || !*sk) { OQS_SIG_free(s); return QPQC_ERR; }
+    if (!*pk || !*sk) { free(*pk); free(*sk); *pk = NULL; *sk = NULL; OQS_SIG_free(s); return QPQC_ERR; }
     pthread_mutex_lock(&qpqc_rng_lock);
     int rc = (OQS_SIG_keypair(s, *pk, *sk) == OQS_SUCCESS) ? QPQC_OK : QPQC_ERR;
     pthread_mutex_unlock(&qpqc_rng_lock);
@@ -43,6 +50,7 @@ static void qpqc_zero_rng(uint8_t *out, size_t n) { memset(out, 0, n); }
 
 int qpqc_mldsa_sign(const char *alg, const uint8_t *sk, size_t sk_len,
                     const uint8_t *msg, size_t msg_len, uint8_t **sig, size_t *sig_len) {
+    if (!alg || !sk || !in_ok(msg, msg_len) || !sig || !sig_len) return QPQC_ERR;
     OQS_SIG *s = OQS_SIG_new(alg);
     if (!s) return QPQC_ERR;
     if (sk_len != s->length_secret_key) { OQS_SIG_free(s); return QPQC_ERR; }
@@ -61,6 +69,7 @@ int qpqc_mldsa_sign(const char *alg, const uint8_t *sk, size_t sk_len,
  * on-chain verifier like qpqc_mldsa_sign; not reproducible. */
 int qpqc_mldsa_sign_hedged(const char *alg, const uint8_t *sk, size_t sk_len,
                            const uint8_t *msg, size_t msg_len, uint8_t **sig, size_t *sig_len) {
+    if (!alg || !sk || !in_ok(msg, msg_len) || !sig || !sig_len) return QPQC_ERR;
     OQS_SIG *s = OQS_SIG_new(alg);
     if (!s) return QPQC_ERR;
     if (sk_len != s->length_secret_key) { OQS_SIG_free(s); return QPQC_ERR; }
@@ -75,6 +84,7 @@ int qpqc_mldsa_sign_hedged(const char *alg, const uint8_t *sk, size_t sk_len,
 
 int qpqc_mldsa_verify(const char *alg, const uint8_t *pk, size_t pk_len,
                       const uint8_t *msg, size_t msg_len, const uint8_t *sig, size_t sig_len) {
+    if (!alg || !pk || !in_ok(msg, msg_len) || !in_ok(sig, sig_len)) return QPQC_ERR;
     OQS_SIG *s = OQS_SIG_new(alg);
     if (!s) return QPQC_ERR;
     if (pk_len != s->length_public_key) { OQS_SIG_free(s); return QPQC_ERR; }
@@ -85,6 +95,7 @@ int qpqc_mldsa_verify(const char *alg, const uint8_t *pk, size_t pk_len,
 
 int qpqc_mlkem_decapsulate(const char *alg, const uint8_t *sk, size_t sk_len,
                            const uint8_t *ct, size_t ct_len, uint8_t *ss_out, size_t *ss_len) {
+    if (!alg || !sk || !ct || !ss_out || !ss_len) return QPQC_ERR;
     OQS_KEM *k = OQS_KEM_new(alg);
     if (!k) return QPQC_ERR;
     if (sk_len != k->length_secret_key || ct_len != k->length_ciphertext) { OQS_KEM_free(k); return QPQC_ERR; }
@@ -96,6 +107,7 @@ int qpqc_mlkem_decapsulate(const char *alg, const uint8_t *sk, size_t sk_len,
 
 int qpqc_mlkem_encapsulate(const char *alg, const uint8_t *pk, size_t pk_len,
                            uint8_t **ct, size_t *ct_len, uint8_t *ss_out, size_t *ss_len) {
+    if (!alg || !pk || !ct || !ct_len || !ss_out || !ss_len) return QPQC_ERR;
     OQS_KEM *k = OQS_KEM_new(alg);
     if (!k) return QPQC_ERR;
     if (pk_len != k->length_public_key) { OQS_KEM_free(k); return QPQC_ERR; }
@@ -110,11 +122,17 @@ int qpqc_mlkem_encapsulate(const char *alg, const uint8_t *pk, size_t pk_len,
 }
 
 void qpqc_shake256(const uint8_t *data, size_t data_len, uint8_t *out, size_t out_len) {
-    /* SHAKE-256 (FIPS-202) via OpenSSL's XOF interface. */
+    /* SHAKE-256 (FIPS-202) via OpenSSL's XOF interface. The function returns
+     * nothing, so a NULL output writes nothing, and a NULL input with a
+     * non-zero length (or an OpenSSL failure) leaves the output zeroed rather
+     * than a digest of memory nobody passed. */
+    if (!out || out_len == 0) return;
+    if (!in_ok(data, data_len)) { memset(out, 0, out_len); return; }
     EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-    EVP_DigestInit_ex(ctx, EVP_shake256(), NULL);
-    EVP_DigestUpdate(ctx, data, data_len);
-    EVP_DigestFinalXOF(ctx, out, out_len);
+    if (!ctx) { memset(out, 0, out_len); return; }
+    if (EVP_DigestInit_ex(ctx, EVP_shake256(), NULL) != 1 ||
+        (data_len && EVP_DigestUpdate(ctx, data, data_len) != 1) ||
+        EVP_DigestFinalXOF(ctx, out, out_len) != 1) memset(out, 0, out_len);
     EVP_MD_CTX_free(ctx);
 }
 

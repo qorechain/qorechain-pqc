@@ -55,7 +55,11 @@ int qpqc_mlkem_decapsulate(const char *alg, const uint8_t *sk, size_t sk_len,
 int qpqc_mlkem_encapsulate(const char *alg, const uint8_t *pk, size_t pk_len,
                            uint8_t **ct, size_t *ct_len, uint8_t *ss_out, size_t *ss_len);
 
-/* SHAKE-256 (FIPS-202) XOF. */
+/* Every function below refuses a NULL buffer with a non-zero length and NULL
+ * output pointers with QPQC_ERR (verify: <0) instead of dereferencing them. */
+
+/* SHAKE-256 (FIPS-202) XOF. A NULL out writes nothing; a NULL data with a
+ * non-zero data_len zeroes out. */
 void qpqc_shake256(const uint8_t *data, size_t data_len, uint8_t *out, size_t out_len);
 
 /* pubkey_hash: SHAKE-256(pk) truncated to out_len bytes (e.g. 20). */

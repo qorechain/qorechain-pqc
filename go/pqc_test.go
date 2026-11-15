@@ -231,3 +231,16 @@ func TestSignHedged(t *testing.T) {
 		}
 	}
 }
+
+// A negative output length returns nil instead of panicking.
+func TestShake256NegativeLength(t *testing.T) {
+	if out := Shake256([]byte("x"), -1); out != nil {
+		t.Fatalf("Shake256(-1) = %x, want nil", out)
+	}
+	if out := PubkeyHash([]byte("x"), -20); out != nil {
+		t.Fatalf("PubkeyHash(-20) = %x, want nil", out)
+	}
+	if out := Shake256([]byte("x"), 0); len(out) != 0 {
+		t.Fatalf("Shake256(0) = %x", out)
+	}
+}

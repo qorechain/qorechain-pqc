@@ -10,6 +10,15 @@
   non-zero length and NULL output pointers. Before, a caller passing such lengths got an
   undersized buffer written past its end. The Go, Rust, JS, Python and Java builders already
   refused these inputs. New regression cases in `c/test_vectors.c`.
+- **C: every entry point checks its pointers.** `qpqc_mldsa_keygen`, `qpqc_mldsa_sign`,
+  `qpqc_mldsa_sign_hedged`, `qpqc_mldsa_verify`, `qpqc_mlkem_encapsulate` and
+  `qpqc_mlkem_decapsulate` return QPQC_ERR (verify: <0) for a NULL algorithm, key or output pointer
+  and for a NULL message or signature with a non-zero length, instead of dereferencing it.
+  `qpqc_shake256` / `qpqc_pubkey_hash` write nothing to a NULL output and zero the output for a
+  NULL input with a non-zero length (or an OpenSSL failure). Regression cases in
+  `c/test_vectors.c`.
+- **Go: `Shake256` and `PubkeyHash` return nil for a negative length** instead of panicking in
+  `make`. The QoreChain callers pass a constant length.
 
 ### Documentation
 

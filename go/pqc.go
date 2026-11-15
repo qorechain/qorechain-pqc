@@ -176,7 +176,11 @@ func (kc KemScheme) Decapsulate(secretKey, ciphertext []byte) ([]byte, error) {
 }
 
 // Shake256 returns a SHAKE-256 (FIPS-202) digest of data with outLen bytes.
+// A negative outLen returns nil (make would panic on it).
 func Shake256(data []byte, outLen int) []byte {
+	if outLen < 0 {
+		return nil
+	}
 	out := make([]byte, outLen)
 	h := sha3.NewShake256()
 	h.Write(data)

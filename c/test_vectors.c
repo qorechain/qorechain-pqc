@@ -156,6 +156,37 @@ int main(int argc, char **argv) {
             if (qpqc_hybrid_sign_bytes(QPQC_SIGN_BYTES_V1, "", 0, b0, 3, au, 2, &e, &el) != QPQC_OK || el != 13) ecid = 0;
             else qpqc_free(e, el);
         }
+        /* NULL buffers with a non-zero length and NULL outputs are refused, never dereferenced */
+        {
+            uint8_t *o = NULL, ss[32], h[8]; size_t ol = 0, ssl = 0;
+            int nul = 1;
+            if (qpqc_mldsa_keygen(QPQC_MLDSA_DEFAULT, NULL, &ol, &o, &ol) != QPQC_ERR ||
+                qpqc_mldsa_keygen(NULL, &o, &ol, &o, &ol) != QPQC_ERR ||
+                qpqc_mldsa_sign(QPQC_MLDSA_DEFAULT, NULL, skl, hb, hbl, &o, &ol) != QPQC_ERR ||
+                qpqc_mldsa_sign(QPQC_MLDSA_DEFAULT, sk, skl, NULL, 5, &o, &ol) != QPQC_ERR ||
+                qpqc_mldsa_sign(QPQC_MLDSA_DEFAULT, sk, skl, hb, hbl, NULL, &ol) != QPQC_ERR ||
+                qpqc_mldsa_sign(QPQC_MLDSA_DEFAULT, sk, skl, hb, hbl, &o, NULL) != QPQC_ERR ||
+                qpqc_mldsa_sign_hedged(QPQC_MLDSA_DEFAULT, sk, skl, NULL, 5, &o, &ol) != QPQC_ERR ||
+                qpqc_mldsa_verify(QPQC_MLDSA_DEFAULT, NULL, pkl, hb, hbl, hb, 4627) >= 0 ||
+                qpqc_mldsa_verify(QPQC_MLDSA_DEFAULT, pk, pkl, NULL, 5, hb, hbl) >= 0 ||
+                qpqc_mldsa_verify(QPQC_MLDSA_DEFAULT, pk, pkl, hb, hbl, NULL, 4627) >= 0 ||
+                qpqc_mldsa_verify(NULL, pk, pkl, hb, hbl, hb, hbl) >= 0 ||
+                qpqc_mlkem_encapsulate(QPQC_MLKEM_DEFAULT, NULL, 1568, &o, &ol, ss, &ssl) != QPQC_ERR ||
+                qpqc_mlkem_encapsulate(QPQC_MLKEM_DEFAULT, pk, 1568, &o, &ol, NULL, &ssl) != QPQC_ERR ||
+                qpqc_mlkem_decapsulate(QPQC_MLKEM_DEFAULT, sk, 3168, NULL, 1568, ss, &ssl) != QPQC_ERR ||
+                qpqc_mlkem_decapsulate(QPQC_MLKEM_DEFAULT, NULL, 3168, hb, 1568, ss, &ssl) != QPQC_ERR ||
+                o != NULL) nul = 0;
+            memset(h, 0xAA, sizeof h);
+            qpqc_shake256(NULL, 3, h, sizeof h);
+            for (size_t i = 0; i < sizeof h; i++) if (h[i]) nul = 0;
+            qpqc_shake256(b0, 3, NULL, 8);
+            qpqc_pubkey_hash(NULL, 7, h, sizeof h);
+            for (size_t i = 0; i < sizeof h; i++) if (h[i]) nul = 0;
+            qpqc_shake256(NULL, 0, h, sizeof h); /* SHAKE-256 of the empty string: not all zero */
+            int nz = 0; for (size_t i = 0; i < sizeof h; i++) nz |= h[i];
+            if (!nz) nul = 0;
+            if (!nul) { fprintf(stderr, "FAIL NULL argument checks\n"); rt = 0; }
+        }
         qpqc_free(v2, v2l); qpqc_free(sig2, sl2);
         qpqc_free(pk, pkl); qpqc_free(sk, skl); qpqc_free(hb, hbl);
     }
