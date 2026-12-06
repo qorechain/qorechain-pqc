@@ -27,7 +27,7 @@ import (
 	"golang.org/x/crypto/sha3"
 )
 
-const Version = "0.2.3"
+const Version = "0.2.4"
 
 // SigScheme is a unified ML-DSA signature scheme handle.
 type SigScheme struct {
@@ -135,8 +135,15 @@ func (sc SigScheme) SignHedged(secretKey, message []byte) ([]byte, error) {
 // chain's FIPS-204 verifier, and every other binding, rejects it. A verifier
 // that accepts more encodings than the chain lets a client believe a
 // transaction is valid when the network will refuse it.
+//
+// A public key of the right size whose t1 part is all zero is refused (see
+// IsDegeneratePublicKey): anyone can produce a signature that verifies under
+// it, and the chain refuses such keys.
 func (sc SigScheme) Verify(publicKey, message, signature []byte) bool {
-	if len(signature) != sc.s.SignatureSize() {
+	if len(signature) != sc.s.SignatureSize() || len(publicKey) != sc.s.PublicKeySize() {
+		return false
+	}
+	if sc.IsDegeneratePublicKey(publicKey) {
 		return false
 	}
 	pk, err := sc.s.UnmarshalBinaryPublicKey(publicKey)
@@ -144,6 +151,30 @@ func (sc SigScheme) Verify(publicKey, message, signature []byte) bool {
 		return false
 	}
 	return sc.s.Verify(pk, message, signature, nil)
+}
+
+// mldsaRhoSize is the size of rho, the public-matrix seed at the start of an
+// ML-DSA public key (all levels). The rest of the key is t1.
+const mldsaRhoSize = 32
+
+// IsDegeneratePublicKey reports whether publicKey is an ML-DSA key of this
+// scheme's exact size whose t1 part (everything after rho) is all zero. With
+// t1 = 0 the verification equation no longer depends on the challenge, so
+// anyone can forge a signature for any message without a secret key. Every
+// byte string of the right length decodes as a public key, so this has to be
+// checked explicitly. Keys of any other length are not judged here (Verify
+// refuses them on length). This is the single place that decides which keys
+// are degenerate; Verify calls it.
+func (sc SigScheme) IsDegeneratePublicKey(publicKey []byte) bool {
+	if len(publicKey) != sc.s.PublicKeySize() || len(publicKey) <= mldsaRhoSize {
+		return false
+	}
+	for _, b := range publicKey[mldsaRhoSize:] {
+		if b != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Keygen returns (publicKey, secretKey).

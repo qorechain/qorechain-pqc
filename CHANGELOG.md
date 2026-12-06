@@ -29,6 +29,13 @@
   `qpqc_shake256` / `qpqc_pubkey_hash` write nothing to a NULL output and zero the output for a
   NULL input with a non-zero length (or an OpenSSL failure). Regression cases in
   `c/test_vectors.c`.
+- **Go: `Verify` refuses an ML-DSA public key whose t1 part is all zero.** Every byte string
+  of the right length decodes as an ML-DSA public key, and with t1 = 0 anyone can produce a
+  signature that verifies for any message. The chain refuses such keys; `Verify` now returns
+  false for them too, through the new `SigScheme.IsDegeneratePublicKey`, and also refuses a
+  public key of the wrong length up front. Regression tests in `go/degenerate_test.go`
+  (including a key-less signature that the bare FIPS-204 equation accepts). Go module version
+  0.2.4.
 - **Go: `Shake256` and `PubkeyHash` return nil for a negative length** instead of panicking in
   `make`. The QoreChain callers pass a constant length.
 
