@@ -45,6 +45,11 @@
   applications put in front of what they sign (transaction hybrid signature, proof of
   possession, key derivation, login and off-chain messages), with the rule that each is
   unique and none is a prefix of another.
+- **Domain string registry completed.** `DESIGN.md` now lists every domain string the chain
+  uses: key rotation, key migration, PQC multisig and its proof of possession, the SVM window
+  key binding, the SVM, EVM and Cosmos authenticator sign bytes, layer anchors and bridge
+  attestations, plus the hash and commitment domains (rollup, bridge deposit id, SVM loader)
+  that a new signed domain must not collide with.
 
 ## [0.2.3] — 2026-10-21
 

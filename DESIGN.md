@@ -57,15 +57,53 @@ signature made for one purpose can never be accepted for another. The strings be
 in use or reserved. Two rules hold for the whole list: every string is unique, and no
 string is a prefix of another one.
 
+### Signed domains
+
+Strings that sit in front of bytes a key signs (ML-DSA, hybrid, or a lane's own key).
+
 | String | Purpose | Used by |
 |---|---|---|
 | `qorechain-pqc-hybrid-v2` | transaction sign bytes for the hybrid (classical + ML-DSA-87) signature | chain (x/pqc) |
-| `qorechain-pqc-pop-v1\|` | proof of possession when a key is registered | chain (register-key-v2) |
-| `qorechain:pqc:v1\|` | default PQC key derivation from a wallet seed (SHAKE256) | wallet adapter, CLI |
-| `qorechain:pqc:recovery:v1` | key recovery | wallet adapter |
-| `qorechain-svm-auth-v2` | SVM (Solana-compatible) wallet authentication | wallet adapter (SVM lane currently off) |
+| `qorechain-pqc-pop-v1\|` | proof of possession when a key is registered (`chainid\|algo\|account\|hex(key)`); also the bridge validator PQC key registration | chain (x/pqc register-key-v2, x/bridge) |
+| `qorechain-pqc-rotate-v1\|` | key rotation: the old and the new key both sign `chainid\|algo\|account\|old\|new` | chain (x/pqc MsgRotatePQCKey) |
+| `qorechain-key-migration-v2` | migration of a legacy key to the canonical one | chain (x/pqc) |
+| `qorechain-pqc-multisig-v1` | sign bytes of a PQC multisig account transaction | chain (x/pqc) |
+| `qorechain-pqc-multisig-pop-v1\|` | proof of possession of each PQC multisig member key | chain (x/pqc) |
+| `qorechain-svm-window-key-v1\|` | binding an SVM (Ed25519) key to an account for the SVM window (`chainid\|sender\|base58(key)[\|N]`) | chain (x/pqc), wallet adapter |
+| `qorechain-svm-auth-v3` | SVM (Solana-compatible) authenticator sign bytes, bound to the chain id | chain (x/svm) |
+| `qorechain-svm-auth-v2` | earlier SVM authenticator sign bytes (no chain id); kept for existing signers | chain (x/svm), wallet adapter |
+| `qorechain-evm-auth-v1` | EVM-lane authenticator sign bytes | chain (x/abstractaccount) |
+| `qorechain-evm-auth-v2` | EVM-lane authenticator sign bytes with the gas fields bound | chain (x/abstractaccount) |
+| `qorechain-cosmos-auth-v1` | Cosmos-lane authenticator sign bytes | chain (x/abstractaccount) |
+| `qorechain-multilayer-anchor-v2` | layer anchor attestations | chain (x/multilayer) |
+| `qorechain-bridge-attestation-v2` | bridge attestor signatures | chain (x/bridge) |
+| `qorechain-bridge-attestation-v3` | QoreChain Bridge attestor signatures (with the EIP-712 domain `QoreChain Bridge`, version `1`) | chain (x/bridge), bridge services |
 | `qorechain-siwq-v1\|` | sign-in with QoreChain (login) | QoreSign, QoreX |
 | `qorechain-msg-v1\|<chainID>\|` | general off-chain message signing (signArbitrary) | QoreX, SDK |
+
+### Key derivation domains
+
+| String | Purpose | Used by |
+|---|---|---|
+| `qorechain:pqc:v1\|` | default PQC key derivation from a wallet seed (SHAKE256 of `qorechain:pqc:v1\|address\|mnemonic`) | wallet adapter, SDK, CLI |
+| `qorechain:pqc:recovery:v1` | key recovery | wallet adapter |
+
+### Hash and commitment domains
+
+Strings the chain puts in front of what it hashes; no user key signs them, but a new
+signed domain must not collide with them either.
+
+| String | Purpose | Used by |
+|---|---|---|
+| `qorechain-rdk-transition/v2` | rollup state transition commitment | chain (x/rdk) |
+| `qorechain-rdk-withdrawal/v2` | rollup withdrawal leaf | chain (x/rdk) |
+| `qorechain-rdk-stark/<rollup id>` | STARK proof transcript label of a rollup | chain (x/rdk) |
+| `qorechain/rdk/inbox/v1`, `qorechain/rdk/inbox-range/v1` | rollup inbox accumulator and range commitments | chain (x/rdk) |
+| `qcb-deposit-id-v1` | QoreChain Bridge deposit id | chain (x/bridge), bridge services |
+| `qorechain-svm-loader-verified-v1:`, `-v2:`, `-v3:`, `qorechain-svm-loader-zero-payload:`, `qorechain-svm-loader-chunk-set-v1`, `qorechain-svm-chunked-fingerprint-v1` | SVM program loader fingerprints | chain (x/svm) |
+| `qorechain-svm-simulation:`, `qorechain-svm-simulated-slot`, `qorechain-svm-node-identity:` | SVM RPC simulation and node identity (node-local, never on chain) | chain (x/svm RPC) |
+
+Retired, never to be reused: `qorechain-svm-auth-v1`.
 
 If you sign anything for QoreChain that is not on this list, pick a new string, check it
 against both rules above, and ask for it to be added here before you ship.
