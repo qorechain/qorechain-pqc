@@ -18,6 +18,7 @@ build/
 c/*.o
 c/*.a
 c/test_vectors
+c/test_rng
 # Java
 java/target/
 # misc

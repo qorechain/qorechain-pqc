@@ -16,6 +16,10 @@
 
 #define QPQC_OK 0
 #define QPQC_ERR -1
+/* Deterministic sign found that the liboqs RNG was replaced after this library
+ * installed its dispatcher (someone called OQS_randombytes_custom_algorithm or
+ * OQS_randombytes_switch_algorithm). Register your RNG with qpqc_set_rng instead. */
+#define QPQC_ERR_RNG_REPLACED -2
 
 #define QPQC_MLDSA_DEFAULT "ML-DSA-87"
 #define QPQC_MLKEM_DEFAULT "ML-KEM-1024"
@@ -27,19 +31,26 @@ extern "C" {
 /* ML-DSA: generate a keypair. Caller must qpqc_free() the returned buffers. */
 int qpqc_mldsa_keygen(const char *alg, uint8_t **pk, size_t *pk_len, uint8_t **sk, size_t *sk_len);
 
+/* RNG: liboqs has one process-wide RNG slot. The first deterministic sign (or
+ * qpqc_set_rng) installs this library's dispatcher in it: zeros for the thread
+ * that is inside qpqc_mldsa_sign, real randomness for every other caller. Apps
+ * that want their own RNG for liboqs (HSM, DRBG, test RNG) register it here, not
+ * with OQS_randombytes_custom_algorithm. cb == NULL selects the default
+ * (OpenSSL RAND_bytes). cb must fill all n bytes and be thread-safe. */
+int qpqc_set_rng(void (*cb)(uint8_t *out, size_t n));
+
 /* ML-DSA: sign `msg` with `sk`. Caller must qpqc_free() *sig.
  * DETERMINISTIC (FIPS-204 §3.4): same (sk, msg) always yields the same
- * signature, matched by the shared /vectors (QoreChain's on-chain verifier
- * accepts hedged signatures too). liboqs's RNG is process-global, so this call switches it
- * to a zero filler under a lock that every randomness-drawing function in this
- * library (keygen, encapsulate, hedged sign) also takes: calls into this
- * library are safe to make from several threads. Other liboqs users in the same
- * process do not take that lock and must not run concurrently with it (see .c). */
+ * signature (and so the same tx hash), matching the shared /vectors and every
+ * other binding. The chain accepts any valid FIPS-204 signature, hedged or
+ * deterministic. Thread-safe; other threads and other liboqs users never see
+ * the zero RNG. Returns QPQC_ERR_RNG_REPLACED if the liboqs RNG was replaced
+ * after the dispatcher was installed. */
 int qpqc_mldsa_sign(const char *alg, const uint8_t *sk, size_t sk_len,
                     const uint8_t *msg, size_t msg_len, uint8_t **sig, size_t *sig_len);
 
-/* ML-DSA: randomized (hedged) signing — accepted by QoreChain's on-chain
- * verifier like qpqc_mldsa_sign; not reproducible. Caller must qpqc_free() *sig. */
+/* ML-DSA: randomized (hedged) signing, drawing rnd from the current RNG. The
+ * chain accepts it like a deterministic signature. Caller must qpqc_free() *sig. */
 int qpqc_mldsa_sign_hedged(const char *alg, const uint8_t *sk, size_t sk_len,
                            const uint8_t *msg, size_t msg_len, uint8_t **sig, size_t *sig_len);
 

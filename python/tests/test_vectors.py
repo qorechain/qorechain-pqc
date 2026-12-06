@@ -12,8 +12,9 @@ class Vectors(unittest.TestCase):
             for c in load(f"{lvl}.json")["cases"]:
                 self.assertTrue(s.verify(hb(c["publicKey"]), hb(c["message"]), hb(c["signature"])), lvl)
     def test_mldsa_sign_deterministic(self):
-        # sign is DETERMINISTIC (FIPS-204 §3.4) by default: it must reproduce the
-        # shared vectors byte-for-byte. (The chain accepts hedged signatures too.)
+        # sign is DETERMINISTIC (FIPS-204 §3.4) by default and must reproduce the
+        # shared vectors byte-for-byte (the chain accepts hedged signatures too;
+        # this pins the binding default).
         for lvl in ("ml-dsa-44", "ml-dsa-65", "ml-dsa-87"):
             s = pqc.MlDsa(lvl)
             for c in load(f"{lvl}.json")["cases"]:

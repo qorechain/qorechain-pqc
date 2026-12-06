@@ -40,6 +40,15 @@ qpqc_free(pk); qpqc_free(sk); qpqc_free(sig);
 
 See [`qorechain_pqc.h`](qorechain_pqc.h) for the full ABI (ML-KEM encapsulate/decapsulate, `qpqc_pubkey_hash`, and the hybrid sign-bytes `qpqc_hybrid_sign_bytes_v1` / `qpqc_hybrid_sign_bytes_v2` / `qpqc_hybrid_sign_bytes(version, …)` / `qpqc_sign_bytes_v2_upgrades` / `qpqc_sign_bytes_version_for_applied`; v1 is legacy, a network accepts exactly one form — see the repo README).
 
+## RNG
+
+liboqs has a single process-wide RNG. The first `qpqc_mldsa_sign` installs this
+library's dispatcher there: zeros only for the calling thread during a
+deterministic sign, real randomness (OpenSSL `RAND_bytes`, or your callback) for
+everyone else. Register a custom RNG with `qpqc_set_rng(cb)`, not with
+`OQS_randombytes_custom_algorithm`; if the RNG is replaced behind the library's
+back, `qpqc_mldsa_sign` returns `QPQC_ERR_RNG_REPLACED`.
+
 ## Interop
 
 Every binding (JS, Rust, Go, C, Python, Java) verifies the same vectors in [`/vectors`](https://github.com/qorechain/qorechain-pqc/tree/main/vectors). See the [root README](https://github.com/qorechain/qorechain-pqc#readme).

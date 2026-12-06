@@ -1,9 +1,21 @@
 # Changelog
 
-## [Unreleased]
+## [Unreleased] (proposed 0.2.4)
 
 ### Fixed
 
+- **C and Python: deterministic signing no longer touches the process-wide liboqs RNG of
+  other callers.** `qpqc_mldsa_sign` / `MlDsa.sign` switched liboqs's single RNG slot to a
+  zero filler for the duration of the call and then forced it back to "system". Any other
+  liboqs user in the process that drew randomness inside that window got zeros, and an RNG
+  the application had installed was discarded after every sign. Both bindings now install
+  one dispatcher in that slot, once: it returns zeros only on the thread that is inside the
+  deterministic sign and real randomness everywhere else, from the RNG registered with the
+  new `qpqc_set_rng` / `qorpqc.set_rng`, else OpenSSL `RAND_bytes` / `os.urandom`. If the
+  slot is replaced behind the binding's back, deterministic signing refuses
+  (`QPQC_ERR_RNG_REPLACED` / `qorpqc.RngReplacedError`) instead of signing with that RNG.
+  Signatures are unchanged and still match `/vectors`. New multi-threaded tests
+  `c/test_rng.c` and `python/tests/test_rng.py`. Python package version 0.2.4.
 - **C: hybrid sign-bytes builders check their lengths.** `qpqc_hybrid_sign_bytes_v1` and
   `qpqc_hybrid_sign_bytes_v2` now refuse (QPQC_ERR, nothing allocated) a total length that
   would wrap `size_t`, a part longer than the 4-byte length prefix can hold, a NULL buffer with a

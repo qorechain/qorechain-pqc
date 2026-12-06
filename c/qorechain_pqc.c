@@ -2,24 +2,67 @@
 #include "qorechain_pqc.h"
 #include <oqs/oqs.h>
 #include <openssl/evp.h>
+#include <openssl/rand.h>
+#include <limits.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 
-/* liboqs draws all randomness from one process-global RNG, and the
- * deterministic sign path below switches that RNG to a zero filler for the
- * duration of the call. Every operation in this file that needs real
- * randomness takes the same lock, so a keygen or encapsulation on another
- * thread cannot land inside that window and draw zeros (which yields a key
- * anyone can reproduce). The lock covers this binding only: other liboqs
- * callers in the same process are not protected. */
+/* liboqs draws all randomness from one process-global RNG slot and has no API
+ * to sign ML-DSA with a caller-supplied rnd. Deterministic signing needs
+ * rnd = 32 zero bytes, so this library installs ONE dispatcher in that slot
+ * (once, and never swaps it back and forth):
+ *   - on the thread that is inside qpqc_mldsa_sign, it returns zeros;
+ *   - everywhere else (other threads, other liboqs users in the process, this
+ *     library's keygen / encapsulation / hedged sign) it returns real
+ *     randomness from the app's RNG (qpqc_set_rng) or OpenSSL RAND_bytes.
+ * Earlier releases switched the global RNG to a zero filler for the duration
+ * of each sign and then forced it back to "system": any other liboqs caller
+ * inside that window drew zeros (a reproducible key or KEM secret), and an
+ * app-installed RNG was silently discarded after every sign.
+ *
+ * The lock below is no longer needed for correctness; it is kept for one
+ * release so that the change in behaviour is limited to the RNG itself. */
 static pthread_mutex_t qpqc_rng_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* in_ok: an input buffer may be NULL only when its length is zero. Every entry
  * point refuses a NULL buffer with a non-zero length, and NULL output pointers,
  * with QPQC_ERR (verify: <0) before liboqs or OpenSSL dereferences them. */
 static int in_ok(const void *p, size_t n) { return p != NULL || n == 0; }
+
+typedef void (*qpqc_rng_fn)(uint8_t *, size_t);
+static _Atomic(qpqc_rng_fn) qpqc_upstream_rng = NULL;
+static _Thread_local int qpqc_zero_mode = 0;
+static _Thread_local unsigned long qpqc_dispatch_calls = 0;
+static pthread_once_t qpqc_dispatch_once = PTHREAD_ONCE_INIT;
+
+static void qpqc_default_rng(uint8_t *out, size_t n) {
+    while (n > 0) {
+        int chunk = n > (size_t)INT_MAX ? INT_MAX : (int)n;
+        /* Never hand liboqs anything but real randomness. */
+        if (RAND_bytes(out, chunk) != 1) abort();
+        out += chunk; n -= (size_t)chunk;
+    }
+}
+
+static void qpqc_rng_dispatch(uint8_t *out, size_t n) {
+    qpqc_dispatch_calls++;
+    if (qpqc_zero_mode) { memset(out, 0, n); return; }
+    qpqc_rng_fn up = atomic_load(&qpqc_upstream_rng);
+    (up ? up : qpqc_default_rng)(out, n);
+}
+
+static void qpqc_install_dispatch(void) { OQS_randombytes_custom_algorithm(qpqc_rng_dispatch); }
+
+int qpqc_set_rng(void (*cb)(uint8_t *out, size_t n)) {
+    atomic_store(&qpqc_upstream_rng, cb);
+    pthread_once(&qpqc_dispatch_once, qpqc_install_dispatch);
+    /* An explicit registration also re-claims the slot if something replaced it. */
+    OQS_randombytes_custom_algorithm(qpqc_rng_dispatch);
+    return QPQC_OK;
+}
 
 int qpqc_mldsa_keygen(const char *alg, uint8_t **pk, size_t *pk_len, uint8_t **sk, size_t *sk_len) {
     if (!alg || !pk || !pk_len || !sk || !sk_len) return QPQC_ERR;
@@ -39,15 +82,14 @@ int qpqc_mldsa_keygen(const char *alg, uint8_t **pk, size_t *pk_len, uint8_t **s
 
 /* liboqs's ML-DSA signs hedged: it draws the 32-byte FIPS-204 `rnd` from
  * OQS_randombytes. This binding signs DETERMINISTICALLY by default (rnd = 32
- * zero bytes), matching the shared /vectors and every other language binding —
- * so qpqc_mldsa_sign routes OQS_randombytes to a zero filler for the duration
- * of the sign call, then restores the system RNG. QoreChain's on-chain verifier
- * accepts hedged and deterministic signatures alike.
+ * zero bytes) so the same transaction always gets the same signature and tx
+ * hash, and every binding matches the shared /vectors. The chain accepts any
+ * valid FIPS-204 signature, hedged or deterministic.
  *
- * The RNG switch is process-global in liboqs, so this call and every other
- * randomness consumer in this file serialise on qpqc_rng_lock. */
-static void qpqc_zero_rng(uint8_t *out, size_t n) { memset(out, 0, n); }
-
+ * Zero mode is set only on the calling thread, through the dispatcher above.
+ * ML-DSA signing always draws rnd, so if the dispatcher did not run during the
+ * sign, the RNG slot was replaced after install and the signature is not the
+ * deterministic one: it is discarded and QPQC_ERR_RNG_REPLACED returned. */
 int qpqc_mldsa_sign(const char *alg, const uint8_t *sk, size_t sk_len,
                     const uint8_t *msg, size_t msg_len, uint8_t **sig, size_t *sig_len) {
     if (!alg || !sk || !in_ok(msg, msg_len) || !sig || !sig_len) return QPQC_ERR;
@@ -56,17 +98,25 @@ int qpqc_mldsa_sign(const char *alg, const uint8_t *sk, size_t sk_len,
     if (sk_len != s->length_secret_key) { OQS_SIG_free(s); return QPQC_ERR; }
     *sig = malloc(s->length_signature);
     if (!*sig) { OQS_SIG_free(s); return QPQC_ERR; }
+    pthread_once(&qpqc_dispatch_once, qpqc_install_dispatch);
     pthread_mutex_lock(&qpqc_rng_lock);
-    OQS_randombytes_custom_algorithm(qpqc_zero_rng);
+    unsigned long calls = qpqc_dispatch_calls;
+    qpqc_zero_mode = 1;
     int rc = (OQS_SIG_sign(s, *sig, sig_len, msg, msg_len, sk) == OQS_SUCCESS) ? QPQC_OK : QPQC_ERR;
-    OQS_randombytes_switch_algorithm(OQS_RAND_alg_system);
+    qpqc_zero_mode = 0;
+    int replaced = (qpqc_dispatch_calls == calls);
     pthread_mutex_unlock(&qpqc_rng_lock);
+    if (rc == QPQC_OK && replaced) {
+        qpqc_free(*sig, s->length_signature);
+        *sig = NULL; *sig_len = 0;
+        rc = QPQC_ERR_RNG_REPLACED;
+    }
     OQS_SIG_free(s);
     return rc;
 }
 
-/* Randomized (hedged) signing per FIPS-204 — accepted by QoreChain's
- * on-chain verifier like qpqc_mldsa_sign; not reproducible. */
+/* Randomized (hedged) signing per FIPS-204, drawing rnd from the current RNG.
+ * Opt-in; the chain accepts it like a deterministic signature. */
 int qpqc_mldsa_sign_hedged(const char *alg, const uint8_t *sk, size_t sk_len,
                            const uint8_t *msg, size_t msg_len, uint8_t **sig, size_t *sig_len) {
     if (!alg || !sk || !in_ok(msg, msg_len) || !sig || !sig_len) return QPQC_ERR;

@@ -13,36 +13,99 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import os
 import struct
-from typing import Tuple
-
 import threading
+from typing import Callable, Optional, Tuple
 
 import oqs  # liboqs-python
-import oqs.rand as _oqs_rand
 
-__version__ = "0.2.3"
+__version__ = "0.2.4"
 
 # liboqs's ML-DSA signs hedged: it draws the 32-byte FIPS-204 `rnd` from
-# OQS_randombytes. This binding signs DETERMINISTICALLY by default (rnd = 32
-# zero bytes) so signatures match the shared /vectors and every other language
-# binding — so MlDsa.sign routes liboqs's RNG to a zero
-# filler for the duration of the sign call, then restores the system RNG.
-# The RNG switch is process-global in liboqs, so every operation of this module
-# that draws randomness (keygen, encapsulation, hedged signing) takes the same
-# lock as the deterministic sign path. Without it a keygen on another thread
-# during a sign call drew zeros and produced a key anyone can reproduce. The
-# lock covers this module only: other liboqs users in the same process are not
-# protected and should not run concurrently with it.
+# OQS_randombytes, and liboqs has no API to pass rnd in. This module signs
+# DETERMINISTICALLY by default (rnd = 32 zero bytes) so the same transaction
+# always gets the same signature and tx hash, and every binding matches the
+# shared /vectors. The chain accepts any valid FIPS-204 signature, hedged or
+# deterministic.
+#
+# liboqs has one process-wide RNG slot. This module installs ONE dispatcher in
+# it (on the first deterministic sign or set_rng call) and never swaps it back
+# and forth: the dispatcher returns zeros only on the thread that is inside
+# MlDsa.sign, and real randomness everywhere else (other threads, other liboqs
+# users in the process, this module's keygen / encapsulation / hedged sign),
+# from the RNG registered with set_rng or os.urandom. Earlier releases switched
+# the global RNG to zeros for each sign and then forced it to "system": other
+# liboqs callers inside that window drew zeros, and an app-installed RNG was
+# discarded after every sign.
+#
+# The lock is no longer needed for correctness; it is kept for one release so
+# that the change in behaviour is limited to the RNG itself.
 _rng_lock = threading.Lock()
 _RNG_CB_TYPE = ctypes.CFUNCTYPE(None, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
+_tls = threading.local()
+_upstream_rng: Optional[Callable[[int], bytes]] = None
+_install_lock = threading.Lock()
+_installed = False
 
 
-def _zero_fill(buf, n):  # pragma: no cover - trivial
-    ctypes.memset(buf, 0, n)
+class RngReplacedError(RuntimeError):
+    """The liboqs RNG was replaced after this module installed its dispatcher
+    (OQS_randombytes_custom_algorithm / oqs.rand.randombytes_switch_algorithm was
+    called). Deterministic signing is refused instead of signing with that RNG.
+    Register custom RNGs with :func:`set_rng`."""
 
 
-_ZERO_RNG = _RNG_CB_TYPE(_zero_fill)  # module-level ref: must outlive installation
+def _dispatch(buf, n):
+    _tls.calls = getattr(_tls, "calls", 0) + 1
+    if getattr(_tls, "zero", False):
+        ctypes.memset(buf, 0, n)
+        return
+    fn = _upstream_rng
+    try:
+        data = os.urandom(n) if fn is None else bytes(fn(n))
+        if len(data) != n:
+            raise ValueError(f"RNG returned {len(data)} bytes, {n} requested")
+    except BaseException as e:  # a callback cannot raise into C: never leave buf unfilled
+        _tls.rng_error = e
+        data = os.urandom(n)
+    ctypes.memmove(buf, data, n)
+
+
+_DISPATCH = _RNG_CB_TYPE(_dispatch)  # module-level ref: must outlive installation
+
+
+def _install(force: bool = False) -> None:
+    global _installed
+    with _install_lock:
+        if force or not _installed:
+            oqs.native().OQS_randombytes_custom_algorithm(_DISPATCH)
+            _installed = True
+
+
+def _clear_rng_error() -> None:
+    # A failure recorded while another liboqs user drew on this thread must not
+    # be reported against the next, unrelated operation of this module.
+    _tls.rng_error = None
+
+
+def _raise_rng_error() -> None:
+    e = getattr(_tls, "rng_error", None)
+    if e is not None:
+        _tls.rng_error = None
+        raise RuntimeError("qorpqc: the RNG registered with set_rng failed") from e
+
+
+def set_rng(fn: Optional[Callable[[int], bytes]] = None) -> None:
+    """Register the RNG that liboqs uses (HSM, DRBG, test RNG): ``fn(n)`` must
+    return ``n`` random bytes and be thread-safe. ``None`` selects os.urandom.
+
+    Register it here, not with liboqs directly: this module owns the liboqs RNG
+    slot once deterministic signing is used. Calling set_rng also re-claims the
+    slot if something replaced it."""
+    global _upstream_rng
+    _upstream_rng = fn
+    _install(force=True)
 
 MLDSA_LEVELS = {"ml-dsa-44": "ML-DSA-44", "ml-dsa-65": "ML-DSA-65", "ml-dsa-87": "ML-DSA-87"}
 MLKEM_LEVELS = {"ml-kem-512": "ML-KEM-512", "ml-kem-768": "ML-KEM-768", "ml-kem-1024": "ML-KEM-1024"}
@@ -93,37 +156,51 @@ class MlDsa:
         self.public_key_len, self.secret_key_len, self.signature_len = MLDSA_LENGTHS[level]
 
     def keygen(self) -> Tuple[bytes, bytes]:
+        _clear_rng_error()
         with _rng_lock, oqs.Signature(self.alg) as s:
             pk = s.generate_keypair()
             sk = s.export_secret_key()
-            return pk, sk
+        _raise_rng_error()
+        return pk, sk
 
     def sign(self, secret_key: bytes, message: bytes, *, hedged: bool = False) -> bytes:
         """Sign ``message`` with ``secret_key`` (empty context, FIPS-204 pure).
 
         DETERMINISTIC (FIPS-204 §3.4) by default: the same (secret_key, message)
-        always yields the same signature, matching every other language binding
-        and the shared /vectors. QoreChain's on-chain PQC verifier accepts any
-        valid FIPS-204 signature, hedged or deterministic. Pass ``hedged=True``
-        for randomized signing (equally accepted by the chain; not
-        reproducible).
+        always yields the same signature (and so the same tx hash), matching
+        every other language binding and the shared /vectors. The chain accepts
+        any valid FIPS-204 signature, hedged or deterministic. Pass
+        ``hedged=True`` for randomized signing.
 
-        Raises ValueError if ``secret_key`` is not exactly the expanded secret-key
-        size for this level or ``message`` is not bytes.
+        Raises :class:`RngReplacedError` if the liboqs RNG was replaced after
+        this module installed its dispatcher. Raises ValueError if
+        ``secret_key`` is not exactly the expanded secret-key size for this
+        level or ``message`` is not bytes.
         """
         fn = f"{self.level}.sign"
         secret_key = _require_bytes(fn, "secret_key", secret_key, self.secret_key_len)
         message = _require_bytes(fn, "message", message)
         if hedged:
+            _clear_rng_error()
             with _rng_lock, oqs.Signature(self.alg, secret_key) as s:
-                return s.sign(message)
+                sig = s.sign(message)
+            _raise_rng_error()
+            return sig
+        _install()
         with _rng_lock:
-            oqs.native().OQS_randombytes_custom_algorithm(_ZERO_RNG)
+            before = getattr(_tls, "calls", 0)
+            _tls.zero = True
             try:
                 with oqs.Signature(self.alg, secret_key) as s:
-                    return s.sign(message)
+                    sig = s.sign(message)
             finally:
-                _oqs_rand.randombytes_switch_algorithm("system")
+                _tls.zero = False
+        # ML-DSA signing always draws rnd; if the dispatcher did not run, some
+        # other RNG produced it and the signature is not the deterministic one.
+        if getattr(_tls, "calls", 0) == before:
+            raise RngReplacedError(
+                "qorpqc: the liboqs RNG was replaced; register custom RNGs with qorpqc.set_rng")
+        return sig
 
     def verify(self, public_key: bytes, message: bytes, signature: bytes) -> bool:
         """Return True iff ``signature`` is valid over ``message`` under
@@ -150,18 +227,22 @@ class MlKem:
         self.public_key_len, self.secret_key_len, self.ciphertext_len = MLKEM_LENGTHS[level]
 
     def keygen(self) -> Tuple[bytes, bytes]:
+        _clear_rng_error()
         with _rng_lock, oqs.KeyEncapsulation(self.alg) as k:
             pk = k.generate_keypair()
             sk = k.export_secret_key()
-            return pk, sk
+        _raise_rng_error()
+        return pk, sk
 
     def encapsulate(self, public_key: bytes) -> Tuple[bytes, bytes]:
         """Encapsulate to ``public_key`` -> ``(ciphertext, shared_secret)``.
         Raises ValueError if ``public_key`` is not exactly the level's size."""
         public_key = _require_bytes(f"{self.level}.encapsulate", "public_key", public_key, self.public_key_len)
+        _clear_rng_error()
         with _rng_lock, oqs.KeyEncapsulation(self.alg) as k:
             ct, ss = k.encap_secret(public_key)
-            return ct, ss
+        _raise_rng_error()
+        return ct, ss
 
     def decapsulate(self, secret_key: bytes, ciphertext: bytes) -> bytes:
         """Decapsulate ``ciphertext`` with ``secret_key`` -> shared secret. Raises
