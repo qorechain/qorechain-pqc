@@ -282,15 +282,36 @@ public final class Pqc {
         return new byte[][] {pk, sk};
     }
 
+    /** ML-KEM encapsulation keys end with the 32-byte public-matrix seed rho (all levels). */
+    private static final int MLKEM_RHO_LEN = 32;
+
+    /**
+     * The single place that decides which encapsulation keys mlkemEncapsulate
+     * refuses before Bouncy Castle sees them: a key that is null or not exactly
+     * {@code length} bytes, and a key whose t_hat part (everything before rho)
+     * is all zero. Such a key decodes and passes the FIPS 203 modulus check, but
+     * the shared secret encapsulated to it can be computed from the ciphertext
+     * alone.
+     */
+    private static void validateEncapsulationKey(String fn, byte[] publicKey, int length) {
+        requireLength(fn, "publicKey", publicKey, length);
+        for (int i = 0; i < publicKey.length - MLKEM_RHO_LEN; i++) {
+            if (publicKey[i] != 0) return;
+        }
+        throw new IllegalArgumentException(fn + ": publicKey refused: its t_hat part is all zero");
+    }
+
     /**
      * Encapsulate to {@code publicKey}. Returns {ciphertext, sharedSecret}.
      *
      * @throws IllegalArgumentException if {@code level} is null or unknown, or
-     *     {@code publicKey} is null or not exactly the level's public-key size
+     *     {@code publicKey} is null, not exactly the level's public-key size or
+     *     has an all-zero t_hat part (Bouncy Castle still applies the FIPS 203
+     *     modulus check)
      */
     public static byte[][] mlkemEncapsulate(String level, byte[] publicKey) {
         requireLevel("mlkemEncapsulate", level);
-        requireLength("mlkemEncapsulate", "publicKey", publicKey, mlkemLengths(level)[0]);
+        validateEncapsulationKey("mlkemEncapsulate", publicKey, mlkemLengths(level)[0]);
         MLKEMPublicKeyParameters pk = new MLKEMPublicKeyParameters(mlkemParams(level), publicKey);
         SecretWithEncapsulation enc = new MLKEMGenerator(new SecureRandom()).generateEncapsulated(pk);
         return new byte[][] {enc.getEncapsulation(), enc.getSecret()};

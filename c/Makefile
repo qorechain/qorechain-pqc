@@ -32,10 +32,14 @@ test_vectors: test_vectors.c libqorechain_pqc.a
 test_rng: test_rng.c libqorechain_pqc.a
 	$(CC) $(ALL_CFLAGS) test_rng.c libqorechain_pqc.a $(ALL_LIBS) -lpthread -o $@
 
-test: test_vectors test_rng
+test_inputs: test_inputs.c libqorechain_pqc.a
+	$(CC) $(ALL_CFLAGS) test_inputs.c libqorechain_pqc.a $(ALL_LIBS) -o $@
+
+test: test_vectors test_rng test_inputs
 	./test_vectors $(if $(VECTORS),$(VECTORS),../vectors/flat.txt)
 	./test_vectors ../vectors/signbytes-kat-v3.1.98.flat.txt
 	./test_rng
+	./test_inputs
 
 clean:
-	rm -f *.o *.a test_vectors test_rng
+	rm -f *.o *.a test_vectors test_rng test_inputs

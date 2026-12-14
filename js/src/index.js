@@ -78,6 +78,23 @@ function wrapSig(scheme, name) {
     },
   };
 }
+// ML-KEM encapsulation keys end with the 32-byte public-matrix seed rho (all
+// levels); everything before it is t_hat.
+const MLKEM_RHO_LEN = 32;
+
+// validateEncapsulationKey is the single place that decides which encapsulation
+// keys encapsulate refuses before the KEM sees them: a key that is not exactly
+// the level's size, and a key whose t_hat part is all zero (it decodes and
+// passes the FIPS 203 modulus check, but the shared secret encapsulated to it
+// can be computed from the ciphertext alone).
+function validateEncapsulationKey(fn, publicKey, length) {
+  requireBytes(fn, 'publicKey', publicKey, length);
+  for (let i = 0; i < publicKey.length - MLKEM_RHO_LEN; i++) {
+    if (publicKey[i] !== 0) return;
+  }
+  throw new Error(`${fn}: publicKey refused: its t_hat part is all zero`);
+}
+
 function wrapKem(scheme, name) {
   const L = KEM_LENGTHS[name];
   return {
@@ -87,8 +104,11 @@ function wrapKem(scheme, name) {
       if (seed !== undefined) requireBytes(`${name}.keygen`, 'seed', seed, L.seed);
       return scheme.keygen(seed);
     },
+    // encapsulate(publicKey) -> { cipherText, sharedSecret }. Throws if
+    // publicKey fails validateEncapsulationKey; noble still applies the FIPS 203
+    // modulus check.
     encapsulate: (publicKey) => {
-      requireBytes(`${name}.encapsulate`, 'publicKey', publicKey, L.publicKey);
+      validateEncapsulationKey(`${name}.encapsulate`, publicKey, L.publicKey);
       return scheme.encapsulate(publicKey);
     },
     decapsulate: (secretKey, cipherText) => {

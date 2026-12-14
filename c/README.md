@@ -16,7 +16,7 @@ Requires `liboqs` and OpenSSL development headers.
 
 ```sh
 make            # builds libqorechain_pqc.a
-make test       # builds + runs the shared-vector tests
+make test       # builds + runs the shared-vector, RNG and input-check tests
 ```
 
 ## Use
@@ -39,6 +39,12 @@ qpqc_free(pk); qpqc_free(sk); qpqc_free(sig);
 ```
 
 See [`qorechain_pqc.h`](qorechain_pqc.h) for the full ABI (ML-KEM encapsulate/decapsulate, `qpqc_pubkey_hash`, and the hybrid sign-bytes `qpqc_hybrid_sign_bytes_v1` / `qpqc_hybrid_sign_bytes_v2` / `qpqc_hybrid_sign_bytes(version, …)` / `qpqc_sign_bytes_v2_upgrades` / `qpqc_sign_bytes_version_for_applied`; v1 is legacy, a network accepts exactly one form — see the repo README).
+
+Every `alg` argument must be one of `ML-DSA-44` / `ML-DSA-65` / `ML-DSA-87` (signatures) or
+`ML-KEM-512` / `ML-KEM-768` / `ML-KEM-1024` (key encapsulation); case is ignored. The library
+refuses any other algorithm name, including the other schemes liboqs ships, with `QPQC_ERR`.
+The ML-KEM `ss_out` buffer is `QPQC_MLKEM_SHARED_SECRET_LEN` (32) bytes. `qpqc_mlkem_encapsulate`
+refuses an encapsulation key whose t_hat part is all zero.
 
 ## RNG
 

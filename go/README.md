@@ -39,6 +39,10 @@ h := pqc.PubkeyHash(pk, 20)
 
 Level values: `MLDSA44/65/87`, `MLKEM512/768/1024` (`MLDSA`/`MLKEM` are the L5 defaults).
 
+Use these package values; a `SigScheme{}` or `KemScheme{}` built by hand has no scheme inside,
+and its methods return an error (`Verify` returns false). `Encapsulate` refuses an
+encapsulation key whose t_hat part is all zero.
+
 ## Interop
 
 Every binding (JS, Rust, Go, C, Python, Java) verifies the same vectors in [`/vectors`](https://github.com/qorechain/qorechain-pqc/tree/main/vectors). See the [root README](https://github.com/qorechain/qorechain-pqc#readme).

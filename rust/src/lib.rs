@@ -286,6 +286,25 @@ pub mod mldsa {
 
 /// ML-KEM (FIPS-203) key encapsulation.
 pub mod mlkem {
+    /// ML-KEM encapsulation keys end with the 32-byte public-matrix seed rho
+    /// (all levels); everything before it is t_hat.
+    const RHO_LEN: usize = 32;
+
+    /// The single place that decides which encapsulation keys `encapsulate`
+    /// refuses before the KEM sees them: a key that is not exactly `len` bytes,
+    /// and a key whose t_hat part is all zero (it decodes and passes the
+    /// FIPS 203 modulus check, but the shared secret encapsulated to it can be
+    /// computed from the ciphertext alone).
+    fn validate_encapsulation_key(public_key: &[u8], len: usize) -> Result<(), &'static str> {
+        if public_key.len() != len || len <= RHO_LEN {
+            return Err("bad public key length");
+        }
+        if public_key[..len - RHO_LEN].iter().all(|&b| b == 0) {
+            return Err("public key refused: its t_hat part is all zero");
+        }
+        Ok(())
+    }
+
     macro_rules! mlkem_level {
         ($modname:ident, $fips:path, $ek_len:expr, $dk_len:expr, $ct_len:expr) => {
             pub mod $modname {
@@ -303,7 +322,10 @@ pub mod mlkem {
                 }
 
                 /// Encapsulate to `public_key` -> `(ciphertext, shared_secret)`.
+                /// Refuses a key that fails `validate_encapsulation_key`; the
+                /// FIPS 203 modulus check still applies when the key is decoded.
                 pub fn encapsulate(public_key: &[u8]) -> Result<(Vec<u8>, [u8; 32]), &'static str> {
+                    super::validate_encapsulation_key(public_key, PUBLIC_KEY_LEN)?;
                     let arr: [u8; PUBLIC_KEY_LEN] =
                         public_key.try_into().map_err(|_| "bad public key length")?;
                     let ek = scheme::EncapsKey::try_from_bytes(arr).map_err(|_| "bad public key")?;

@@ -24,6 +24,15 @@
 #define QPQC_MLDSA_DEFAULT "ML-DSA-87"
 #define QPQC_MLKEM_DEFAULT "ML-KEM-1024"
 
+/* Size of the ss_out buffer the ML-KEM functions write (every ML-KEM level). */
+#define QPQC_MLKEM_SHARED_SECRET_LEN 32
+
+/* Algorithm names: every `alg` argument must be one of the names above
+ * ("ML-DSA-44" / "ML-DSA-65" / "ML-DSA-87" for the qpqc_mldsa_* functions,
+ * "ML-KEM-512" / "ML-KEM-768" / "ML-KEM-1024" for the qpqc_mlkem_* functions;
+ * case is ignored). Any other name, including the other schemes liboqs ships,
+ * is refused with QPQC_ERR (verify: <0) and nothing is allocated or written. */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -58,11 +67,16 @@ int qpqc_mldsa_sign_hedged(const char *alg, const uint8_t *sk, size_t sk_len,
 int qpqc_mldsa_verify(const char *alg, const uint8_t *pk, size_t pk_len,
                       const uint8_t *msg, size_t msg_len, const uint8_t *sig, size_t sig_len);
 
-/* ML-KEM: decapsulate `ct` with `sk` into `ss_out` (32 bytes). */
+/* ML-KEM: decapsulate `ct` with `sk` into `ss_out`
+ * (QPQC_MLKEM_SHARED_SECRET_LEN = 32 bytes). */
 int qpqc_mlkem_decapsulate(const char *alg, const uint8_t *sk, size_t sk_len,
                            const uint8_t *ct, size_t ct_len, uint8_t *ss_out, size_t *ss_len);
 
-/* ML-KEM: encapsulate to `pk`. Caller must qpqc_free() *ct. ss_out is 32 bytes. */
+/* ML-KEM: encapsulate to `pk`. Caller must qpqc_free() *ct. ss_out is
+ * QPQC_MLKEM_SHARED_SECRET_LEN (32) bytes. `pk` must be exactly the level's
+ * encapsulation key size; a key whose t_hat part (everything before the final
+ * 32-byte rho) is all zero is refused, and so is a key that fails the FIPS 203
+ * modulus check. On any error *ct is NULL. */
 int qpqc_mlkem_encapsulate(const char *alg, const uint8_t *pk, size_t pk_len,
                            uint8_t **ct, size_t *ct_len, uint8_t *ss_out, size_t *ss_len);
 

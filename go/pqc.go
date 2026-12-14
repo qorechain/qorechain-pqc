@@ -29,13 +29,22 @@ import (
 
 const Version = "0.2.4"
 
-// SigScheme is a unified ML-DSA signature scheme handle.
+// errNoScheme is returned by every method of a SigScheme or KemScheme that has
+// no scheme inside, such as the zero value. Use the package handles (MLDSA87,
+// MLKEM1024, ...) instead of building one.
+var errNoScheme = errors.New("pqc: scheme handle is not initialised; use a package handle such as MLDSA87 or MLKEM1024")
+
+// SigScheme is a unified ML-DSA signature scheme handle. Build it only from
+// the package handles below: on a zero value every method returns an error
+// (Verify returns false) instead of panicking.
 type SigScheme struct {
 	Name string
 	s    sign.Scheme
 }
 
-// KemScheme is a unified ML-KEM key-encapsulation scheme handle.
+// KemScheme is a unified ML-KEM key-encapsulation scheme handle. Build it only
+// from the package handles below: on a zero value every method returns an
+// error instead of panicking.
 type KemScheme struct {
 	Name string
 	s    kem.Scheme
@@ -61,6 +70,9 @@ var (
 
 // Keygen returns (publicKey, secretKey) for the scheme.
 func (sc SigScheme) Keygen() (pub, sec []byte, err error) {
+	if sc.s == nil {
+		return nil, nil, errNoScheme
+	}
 	pk, sk, err := sc.s.GenerateKey()
 	if err != nil {
 		return nil, nil, err
@@ -74,6 +86,9 @@ func (sc SigScheme) Keygen() (pub, sec []byte, err error) {
 // 32-byte FIPS-204 xi seed — reproduces the shared /vectors and the other
 // language bindings byte-for-byte.
 func (sc SigScheme) KeygenFromSeed(seed []byte) (pub, sec []byte, err error) {
+	if sc.s == nil {
+		return nil, nil, errNoScheme
+	}
 	if len(seed) != sc.s.SeedSize() {
 		return nil, nil, errors.New("pqc: bad seed length")
 	}
@@ -88,6 +103,9 @@ func (sc SigScheme) KeygenFromSeed(seed []byte) (pub, sec []byte, err error) {
 // the same signature, which is how the shared /vectors are generated.
 // QoreChain's on-chain PQC verifier accepts hedged signatures equally.
 func (sc SigScheme) Sign(secretKey, message []byte) ([]byte, error) {
+	if sc.s == nil {
+		return nil, errNoScheme
+	}
 	sk, err := sc.s.UnmarshalBinaryPrivateKey(secretKey)
 	if err != nil {
 		return nil, err
@@ -100,6 +118,9 @@ func (sc SigScheme) Sign(secretKey, message []byte) ([]byte, error) {
 // time. The chain verifies hedged and deterministic signatures alike; Sign
 // stays the default because its output is reproducible against the vectors.
 func (sc SigScheme) SignHedged(secretKey, message []byte) ([]byte, error) {
+	if sc.s == nil {
+		return nil, errNoScheme
+	}
 	sig := make([]byte, sc.s.SignatureSize())
 	var err error
 	switch sc.Name {
@@ -140,6 +161,9 @@ func (sc SigScheme) SignHedged(secretKey, message []byte) ([]byte, error) {
 // IsDegeneratePublicKey): anyone can produce a signature that verifies under
 // it, and the chain refuses such keys.
 func (sc SigScheme) Verify(publicKey, message, signature []byte) bool {
+	if sc.s == nil {
+		return false
+	}
 	if len(signature) != sc.s.SignatureSize() || len(publicKey) != sc.s.PublicKeySize() {
 		return false
 	}
@@ -166,7 +190,7 @@ const mldsaRhoSize = 32
 // refuses them on length). This is the single place that decides which keys
 // are degenerate; Verify calls it.
 func (sc SigScheme) IsDegeneratePublicKey(publicKey []byte) bool {
-	if len(publicKey) != sc.s.PublicKeySize() || len(publicKey) <= mldsaRhoSize {
+	if sc.s == nil || len(publicKey) != sc.s.PublicKeySize() || len(publicKey) <= mldsaRhoSize {
 		return false
 	}
 	for _, b := range publicKey[mldsaRhoSize:] {
@@ -179,6 +203,9 @@ func (sc SigScheme) IsDegeneratePublicKey(publicKey []byte) bool {
 
 // Keygen returns (publicKey, secretKey).
 func (kc KemScheme) Keygen() (pub, sec []byte, err error) {
+	if kc.s == nil {
+		return nil, nil, errNoScheme
+	}
 	pk, sk, err := kc.s.GenerateKeyPair()
 	if err != nil {
 		return nil, nil, err
@@ -189,7 +216,16 @@ func (kc KemScheme) Keygen() (pub, sec []byte, err error) {
 }
 
 // Encapsulate to publicKey returns (ciphertext, sharedSecret).
+//
+// publicKey must pass validateEncapsulationKey (exact size, t_hat not all
+// zero) and the FIPS 203 modulus check that decoding performs.
 func (kc KemScheme) Encapsulate(publicKey []byte) (ct, ss []byte, err error) {
+	if kc.s == nil {
+		return nil, nil, errNoScheme
+	}
+	if err := kc.validateEncapsulationKey(publicKey); err != nil {
+		return nil, nil, err
+	}
 	pk, err := kc.s.UnmarshalBinaryPublicKey(publicKey)
 	if err != nil {
 		return nil, nil, err
@@ -199,12 +235,40 @@ func (kc KemScheme) Encapsulate(publicKey []byte) (ct, ss []byte, err error) {
 
 // Decapsulate ciphertext with secretKey returns the shared secret.
 func (kc KemScheme) Decapsulate(secretKey, ciphertext []byte) ([]byte, error) {
+	if kc.s == nil {
+		return nil, errNoScheme
+	}
 	sk, err := kc.s.UnmarshalBinaryPrivateKey(secretKey)
 	if err != nil {
 		return nil, err
 	}
 	return kc.s.Decapsulate(sk, ciphertext)
 }
+
+// mlkemRhoSize is the size of rho, the public-matrix seed at the END of an
+// ML-KEM encapsulation key (all levels). Everything before it is t_hat,
+// ByteEncode12 of k polynomials in the NTT domain.
+const mlkemRhoSize = 32
+
+// validateEncapsulationKey is the single place that decides which ML-KEM
+// encapsulation keys Encapsulate refuses before handing them to the KEM. It
+// refuses a key of the wrong size and a key whose t_hat part is all zero: such
+// a key decodes and passes the FIPS 203 modulus check, but the shared secret
+// encapsulated to it is recoverable from the ciphertext alone. The FIPS 203
+// modulus check itself stays in the decoder that runs after this.
+func (kc KemScheme) validateEncapsulationKey(publicKey []byte) error {
+	if len(publicKey) != kc.s.PublicKeySize() || len(publicKey) <= mlkemRhoSize {
+		return kem.ErrPubKeySize
+	}
+	for _, b := range publicKey[:len(publicKey)-mlkemRhoSize] {
+		if b != 0 {
+			return nil
+		}
+	}
+	return errZeroEncapsulationKey
+}
+
+var errZeroEncapsulationKey = errors.New("pqc: encapsulation key refused: its t_hat part is all zero")
 
 // Shake256 returns a SHAKE-256 (FIPS-202) digest of data with outLen bytes.
 // A negative outLen returns nil (make would panic on it).

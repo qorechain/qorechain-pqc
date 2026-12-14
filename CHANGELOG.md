@@ -38,6 +38,27 @@
   0.2.4.
 - **Go: `Shake256` and `PubkeyHash` return nil for a negative length** instead of panicking in
   `make`. The QoreChain callers pass a constant length.
+- **Go: a zero-value `SigScheme` or `KemScheme` no longer panics.** A handle built by hand
+  (`SigScheme{}`, `KemScheme{}`) has no scheme inside. Its methods now return an error and
+  `Verify` returns false (`IsDegeneratePublicKey` returns false). Tests in `go/handle_test.go`.
+- **C: only the supported algorithm names are accepted.** Every `alg` argument must be
+  `ML-DSA-44` / `ML-DSA-65` / `ML-DSA-87` or `ML-KEM-512` / `ML-KEM-768` / `ML-KEM-1024` (case
+  is ignored, as before). Any other name, including the other schemes liboqs ships, is refused
+  with `QPQC_ERR` (verify: <0) before liboqs is called, so the ML-KEM functions never write a
+  shared secret larger than the documented 32-byte `ss_out` buffer. They also check the size
+  liboqs reports against the new `QPQC_MLKEM_SHARED_SECRET_LEN` (32) before writing.
+  `qpqc_mlkem_encapsulate` now leaves `*ct` NULL on every error. Tests in `c/test_inputs.c`,
+  run by `make test`. Python and Java already accepted only their documented levels; JS and
+  Rust expose one fixed handle per level.
+- **All bindings: ML-KEM encapsulation refuses an encapsulation key whose t_hat part is all
+  zero.** Such a key decodes and passes the FIPS 203 modulus check, but the shared secret
+  encapsulated to it can be computed from the ciphertext alone. Go `Encapsulate`, C
+  `qpqc_mlkem_encapsulate`, Python `MlKem.encapsulate`, Rust `mlkem::*::encapsulate`, JS
+  `mlkem*.encapsulate` and Java `Pqc.mlkemEncapsulate` refuse it through one helper per binding
+  (`validateEncapsulationKey` / `validate_encapsulation_key` / `_validate_encapsulation_key`).
+  The FIPS 203 modulus check is unchanged. Keys from a real key generation are unaffected. Tests
+  in `go/enckey_test.go`, `c/test_inputs.c`, `python/tests/test_enckey.py`,
+  `rust/tests/enckey.rs`, `js/test/enckey.test.mjs` and `java/.../EncapsulationKeyTest.java`.
 
 ### Documentation
 

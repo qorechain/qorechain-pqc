@@ -218,6 +218,10 @@ class MlDsa:
             return False
 
 
+# ML-KEM encapsulation keys end with the 32-byte public-matrix seed rho (all levels).
+_MLKEM_RHO_LEN = 32
+
+
 class MlKem:
     """ML-KEM (FIPS-203) key encapsulation at a chosen level."""
 
@@ -236,13 +240,29 @@ class MlKem:
 
     def encapsulate(self, public_key: bytes) -> Tuple[bytes, bytes]:
         """Encapsulate to ``public_key`` -> ``(ciphertext, shared_secret)``.
-        Raises ValueError if ``public_key`` is not exactly the level's size."""
-        public_key = _require_bytes(f"{self.level}.encapsulate", "public_key", public_key, self.public_key_len)
+        Raises ValueError if ``public_key`` is not exactly the level's size or
+        its t_hat part is all zero (see :meth:`_validate_encapsulation_key`);
+        liboqs still applies the FIPS 203 modulus check."""
+        public_key = self._validate_encapsulation_key(public_key)
         _clear_rng_error()
         with _rng_lock, oqs.KeyEncapsulation(self.alg) as k:
             ct, ss = k.encap_secret(public_key)
         _raise_rng_error()
         return ct, ss
+
+    def _validate_encapsulation_key(self, public_key) -> bytes:
+        """The single place that decides which encapsulation keys
+        :meth:`encapsulate` refuses before liboqs sees them. An ML-KEM
+        encapsulation key is ByteEncode12(t_hat) || rho (rho = the last 32
+        bytes). A key whose t_hat part is all zero decodes and passes the
+        FIPS 203 modulus check, but the shared secret encapsulated to it can be
+        computed from the ciphertext alone, so it is refused. Returns the key
+        as bytes."""
+        fn = f"{self.level}.encapsulate"
+        public_key = _require_bytes(fn, "public_key", public_key, self.public_key_len)
+        if not any(public_key[:-_MLKEM_RHO_LEN]):
+            raise ValueError(f"{fn}: public_key refused: its t_hat part is all zero")
+        return public_key
 
     def decapsulate(self, secret_key: bytes, ciphertext: bytes) -> bytes:
         """Decapsulate ``ciphertext`` with ``secret_key`` -> shared secret. Raises

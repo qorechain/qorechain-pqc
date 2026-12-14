@@ -8,6 +8,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdint.h>
 
 /* liboqs draws all randomness from one process-global RNG slot and has no API
@@ -31,6 +32,50 @@ static pthread_mutex_t qpqc_rng_lock = PTHREAD_MUTEX_INITIALIZER;
  * point refuses a NULL buffer with a non-zero length, and NULL output pointers,
  * with QPQC_ERR (verify: <0) before liboqs or OpenSSL dereferences them. */
 static int in_ok(const void *p, size_t n) { return p != NULL || n == 0; }
+
+/* Algorithm names this binding supports. Any other name, including the other
+ * schemes liboqs ships, is refused with QPQC_ERR (verify: <0) before liboqs is
+ * called. Matching ignores case, as liboqs does; the canonical name is what is
+ * passed on to liboqs. */
+static const char *const qpqc_sig_algs[] = {"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"};
+static const char *const qpqc_kem_algs[] = {"ML-KEM-512", "ML-KEM-768", "ML-KEM-1024"};
+
+static const char *qpqc_lookup(const char *alg, const char *const *list, size_t n) {
+    if (!alg) return NULL;
+    for (size_t i = 0; i < n; i++) if (!strcasecmp(alg, list[i])) return list[i];
+    return NULL;
+}
+
+static OQS_SIG *qpqc_sig_new(const char *alg) {
+    const char *name = qpqc_lookup(alg, qpqc_sig_algs, sizeof qpqc_sig_algs / sizeof qpqc_sig_algs[0]);
+    return name ? OQS_SIG_new(name) : NULL;
+}
+
+/* ML-KEM handle for a supported name whose shared secret fits the
+ * QPQC_MLKEM_SHARED_SECRET_LEN-byte buffer the header documents for ss_out. */
+static OQS_KEM *qpqc_kem_new(const char *alg) {
+    const char *name = qpqc_lookup(alg, qpqc_kem_algs, sizeof qpqc_kem_algs / sizeof qpqc_kem_algs[0]);
+    OQS_KEM *k = name ? OQS_KEM_new(name) : NULL;
+    if (k && k->length_shared_secret > QPQC_MLKEM_SHARED_SECRET_LEN) { OQS_KEM_free(k); return NULL; }
+    return k;
+}
+
+/* ML-KEM encapsulation keys are ByteEncode12(t_hat) || rho, rho being the last
+ * 32 bytes at every level. */
+#define QPQC_MLKEM_RHO_LEN 32
+
+/* validate_encapsulation_key is the single place that decides which ML-KEM
+ * encapsulation keys qpqc_mlkem_encapsulate refuses before liboqs sees them:
+ * a key of the wrong size, and a key whose t_hat part is all zero (it decodes
+ * and passes the FIPS 203 modulus check, but the shared secret encapsulated to
+ * it can be computed from the ciphertext alone). liboqs still runs the FIPS 203
+ * modulus check afterwards. Returns 1 if the key may be used. */
+static int validate_encapsulation_key(const OQS_KEM *k, const uint8_t *pk, size_t pk_len) {
+    if (pk_len != k->length_public_key || pk_len <= QPQC_MLKEM_RHO_LEN) return 0;
+    uint8_t acc = 0;
+    for (size_t i = 0; i < pk_len - QPQC_MLKEM_RHO_LEN; i++) acc |= pk[i];
+    return acc != 0;
+}
 
 typedef void (*qpqc_rng_fn)(uint8_t *, size_t);
 static _Atomic(qpqc_rng_fn) qpqc_upstream_rng = NULL;
@@ -67,7 +112,7 @@ int qpqc_set_rng(void (*cb)(uint8_t *out, size_t n)) {
 int qpqc_mldsa_keygen(const char *alg, uint8_t **pk, size_t *pk_len, uint8_t **sk, size_t *sk_len) {
     if (!alg || !pk || !pk_len || !sk || !sk_len) return QPQC_ERR;
     *pk = NULL; *sk = NULL;
-    OQS_SIG *s = OQS_SIG_new(alg);
+    OQS_SIG *s = qpqc_sig_new(alg);
     if (!s) return QPQC_ERR;
     *pk = malloc(s->length_public_key);
     *sk = malloc(s->length_secret_key);
@@ -93,7 +138,7 @@ int qpqc_mldsa_keygen(const char *alg, uint8_t **pk, size_t *pk_len, uint8_t **s
 int qpqc_mldsa_sign(const char *alg, const uint8_t *sk, size_t sk_len,
                     const uint8_t *msg, size_t msg_len, uint8_t **sig, size_t *sig_len) {
     if (!alg || !sk || !in_ok(msg, msg_len) || !sig || !sig_len) return QPQC_ERR;
-    OQS_SIG *s = OQS_SIG_new(alg);
+    OQS_SIG *s = qpqc_sig_new(alg);
     if (!s) return QPQC_ERR;
     if (sk_len != s->length_secret_key) { OQS_SIG_free(s); return QPQC_ERR; }
     *sig = malloc(s->length_signature);
@@ -120,7 +165,7 @@ int qpqc_mldsa_sign(const char *alg, const uint8_t *sk, size_t sk_len,
 int qpqc_mldsa_sign_hedged(const char *alg, const uint8_t *sk, size_t sk_len,
                            const uint8_t *msg, size_t msg_len, uint8_t **sig, size_t *sig_len) {
     if (!alg || !sk || !in_ok(msg, msg_len) || !sig || !sig_len) return QPQC_ERR;
-    OQS_SIG *s = OQS_SIG_new(alg);
+    OQS_SIG *s = qpqc_sig_new(alg);
     if (!s) return QPQC_ERR;
     if (sk_len != s->length_secret_key) { OQS_SIG_free(s); return QPQC_ERR; }
     *sig = malloc(s->length_signature);
@@ -135,7 +180,7 @@ int qpqc_mldsa_sign_hedged(const char *alg, const uint8_t *sk, size_t sk_len,
 int qpqc_mldsa_verify(const char *alg, const uint8_t *pk, size_t pk_len,
                       const uint8_t *msg, size_t msg_len, const uint8_t *sig, size_t sig_len) {
     if (!alg || !pk || !in_ok(msg, msg_len) || !in_ok(sig, sig_len)) return QPQC_ERR;
-    OQS_SIG *s = OQS_SIG_new(alg);
+    OQS_SIG *s = qpqc_sig_new(alg);
     if (!s) return QPQC_ERR;
     if (pk_len != s->length_public_key) { OQS_SIG_free(s); return QPQC_ERR; }
     OQS_STATUS st = OQS_SIG_verify(s, msg, msg_len, sig, sig_len, pk);
@@ -146,7 +191,7 @@ int qpqc_mldsa_verify(const char *alg, const uint8_t *pk, size_t pk_len,
 int qpqc_mlkem_decapsulate(const char *alg, const uint8_t *sk, size_t sk_len,
                            const uint8_t *ct, size_t ct_len, uint8_t *ss_out, size_t *ss_len) {
     if (!alg || !sk || !ct || !ss_out || !ss_len) return QPQC_ERR;
-    OQS_KEM *k = OQS_KEM_new(alg);
+    OQS_KEM *k = qpqc_kem_new(alg);
     if (!k) return QPQC_ERR;
     if (sk_len != k->length_secret_key || ct_len != k->length_ciphertext) { OQS_KEM_free(k); return QPQC_ERR; }
     int rc = (OQS_KEM_decaps(k, ss_out, ct, sk) == OQS_SUCCESS) ? QPQC_OK : QPQC_ERR;
@@ -158,14 +203,16 @@ int qpqc_mlkem_decapsulate(const char *alg, const uint8_t *sk, size_t sk_len,
 int qpqc_mlkem_encapsulate(const char *alg, const uint8_t *pk, size_t pk_len,
                            uint8_t **ct, size_t *ct_len, uint8_t *ss_out, size_t *ss_len) {
     if (!alg || !pk || !ct || !ct_len || !ss_out || !ss_len) return QPQC_ERR;
-    OQS_KEM *k = OQS_KEM_new(alg);
+    *ct = NULL;
+    OQS_KEM *k = qpqc_kem_new(alg);
     if (!k) return QPQC_ERR;
-    if (pk_len != k->length_public_key) { OQS_KEM_free(k); return QPQC_ERR; }
+    if (!validate_encapsulation_key(k, pk, pk_len)) { OQS_KEM_free(k); return QPQC_ERR; }
     *ct = malloc(k->length_ciphertext);
     if (!*ct) { OQS_KEM_free(k); return QPQC_ERR; }
     pthread_mutex_lock(&qpqc_rng_lock);
     int rc = (OQS_KEM_encaps(k, *ct, ss_out, pk) == OQS_SUCCESS) ? QPQC_OK : QPQC_ERR;
     pthread_mutex_unlock(&qpqc_rng_lock);
+    if (rc != QPQC_OK) { qpqc_free(*ct, k->length_ciphertext); *ct = NULL; }
     *ct_len = k->length_ciphertext; *ss_len = k->length_shared_secret;
     OQS_KEM_free(k);
     return rc;
