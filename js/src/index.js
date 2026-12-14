@@ -247,4 +247,4 @@ export function batchVerify(scheme, items) {
   return -1;
 }
 
-export const VERSION = '0.2.3';
+export const VERSION = '0.2.4';
