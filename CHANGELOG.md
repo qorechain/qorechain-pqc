@@ -15,6 +15,12 @@
   the one place the check applies. Valid keys and signatures are unaffected and still
   match `/vectors`.
 
+### Changed
+
+- Rust binding: ML-DSA dependency updated to fips204 0.5.1. No API change for callers;
+  keys, deterministic signatures and verification results are byte-identical to 0.4.6
+  and still match `/vectors`.
+
 ### Added
 
 - **Shared degenerate-key vectors.** `vectors/ml-dsa-degenerate.json` (flat copy

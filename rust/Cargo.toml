@@ -14,7 +14,7 @@ categories = ["cryptography"]
 exclude = ["tests/"]
 
 [dependencies]
-fips204 = "0.4"     # FIPS-204 ML-DSA (pure Rust, integritychain)
+fips204 = "0.5.1"   # FIPS-204 ML-DSA (pure Rust, integritychain)
 fips203 = "0.4"     # FIPS-203 ML-KEM
 sha3 = "0.10"       # FIPS-202 SHAKE-256
 
