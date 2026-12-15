@@ -38,6 +38,7 @@ test_inputs: test_inputs.c libqorechain_pqc.a
 test: test_vectors test_rng test_inputs
 	./test_vectors $(if $(VECTORS),$(VECTORS),../vectors/flat.txt)
 	./test_vectors ../vectors/signbytes-kat-v3.1.98.flat.txt
+	./test_vectors ../vectors/ml-dsa-degenerate.flat.txt
 	./test_rng
 	./test_inputs
 

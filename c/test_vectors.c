@@ -23,21 +23,24 @@ int main(int argc, char **argv) {
 
     static char line[40000];
     static uint8_t a[8192], b[8192], c[16384], d[8192], ss[64];
-    int total = 0, pass = 0;
-    static char kind[16], alg[32], h1[20000], h2[20000], h3[20000], h4[20000];
+    int total = 0, pass = 0, degenerate_cases = 0;
+    static char kind[32], alg[32], h1[20000], h2[20000], h3[20000], h4[20000];
 
     while (fgets(line, sizeof line, f)) {
         if (line[0] == '\n' || line[0] == '#') continue;
-        int nf = sscanf(line, "%15s", kind);
+        int nf = sscanf(line, "%31s", kind);
         if (nf < 1) continue;
 
         if (!strcmp(kind, "mldsa")) {
             /* mldsa <alg> <pk> <msg> <sig> <secretKey> <seed> */
-            sscanf(line, "%15s %31s %19999s %19999s %19999s %19999s", kind, alg, h1, h2, h3, h4);
+            sscanf(line, "%31s %31s %19999s %19999s %19999s %19999s", kind, alg, h1, h2, h3, h4);
             upper(alg);
             size_t pkl = unhex(h1, a, sizeof a), ml = unhex(h2, b, sizeof b), sl = unhex(h3, c, sizeof c);
             int r = qpqc_mldsa_verify(alg, a, pkl, b, ml, c, sl);
             total++; if (r == 1) pass++; else fprintf(stderr, "FAIL %s verify\n", alg);
+            total++;
+            if (qpqc_mldsa_is_degenerate_public_key(alg, a, pkl) == 0) pass++;
+            else fprintf(stderr, "FAIL %s valid key flagged as degenerate\n", alg);
             /* qpqc_mldsa_sign is DETERMINISTIC (FIPS-204 section 3.4) by default and
              * must reproduce the vector byte-for-byte, like every other binding.
              * (The chain accepts hedged signatures too; this pins the default.) */
@@ -48,8 +51,28 @@ int main(int argc, char **argv) {
             if (rs == QPQC_OK && sl2 == sl && memcmp(sig2, c, sl) == 0) pass++;
             else fprintf(stderr, "FAIL %s deterministic sign\n", alg);
             if (sig2) qpqc_free(sig2, sl2);
+        } else if (!strcmp(kind, "mldsa_degenerate")) {
+            /* mldsa_degenerate <alg> <kind> <pk> <msg> <sig>: a key whose t1 part is
+             * all zero. verify must return 0 and the key must be flagged. */
+            static char dkind[32];
+            sscanf(line, "%31s %31s %31s %19999s %19999s %19999s", kind, alg, dkind, h1, h2, h3);
+            upper(alg);
+            degenerate_cases++;
+            size_t pkl = unhex(h1, a, sizeof a), ml = unhex(h2, b, sizeof b), sl = unhex(h3, c, sizeof c);
+            total++;
+            if (qpqc_mldsa_verify(alg, a, pkl, b, ml, c, sl) == 0) pass++;
+            else fprintf(stderr, "FAIL %s %s: verify accepted a degenerate key\n", alg, dkind);
+            total++;
+            if (qpqc_mldsa_is_degenerate_public_key(alg, a, pkl) == 1) pass++;
+            else fprintf(stderr, "FAIL %s %s: key not flagged as degenerate\n", alg, dkind);
+            /* one non-zero t1 byte, or one byte short: not degenerate */
+            a[pkl - 1] = 1;
+            total++;
+            if (qpqc_mldsa_is_degenerate_public_key(alg, a, pkl) == 0 &&
+                qpqc_mldsa_is_degenerate_public_key(alg, a, pkl - 1) == 0) pass++;
+            else fprintf(stderr, "FAIL %s %s: non-degenerate key flagged\n", alg, dkind);
         } else if (!strcmp(kind, "mlkem")) {
-            sscanf(line, "%15s %31s %19999s %19999s %19999s", kind, alg, h1, h2, h3);
+            sscanf(line, "%31s %31s %19999s %19999s %19999s", kind, alg, h1, h2, h3);
             upper(alg);
             size_t skl = unhex(h1, a, sizeof a), ctl = unhex(h2, b, sizeof b), ssl_exp = unhex(h3, c, sizeof c);
             size_t ssl = 0;
@@ -61,7 +84,7 @@ int main(int argc, char **argv) {
             /* hybrid_v2 <name> <chainIdHex> <b0Hex> <authHex> <signBytesHex> (chain v3.1.98 KAT) */
             static char name[64], hcid[512];
             static uint8_t cid[256];
-            sscanf(line, "%15s %63s %511s %19999s %19999s %19999s", kind, name, hcid, h1, h2, h3);
+            sscanf(line, "%31s %63s %511s %19999s %19999s %19999s", kind, name, hcid, h1, h2, h3);
             size_t cl = unhex(hcid, cid, sizeof cid), bl = unhex(h1, a, sizeof a), al = unhex(h2, b, sizeof b);
             size_t wl = unhex(h3, c, sizeof c);
             uint8_t *o1 = NULL, *o2 = NULL; size_t l1 = 0, l2 = 0;
@@ -71,7 +94,7 @@ int main(int argc, char **argv) {
             total++; if (ok) pass++; else fprintf(stderr, "FAIL hybrid_v2 %s\n", name);
             qpqc_free(o1, l1); qpqc_free(o2, l2);
         } else if (!strcmp(kind, "shake")) {
-            sscanf(line, "%15s %19999s %19999s %19999s", kind, h1, h2, h3);
+            sscanf(line, "%31s %19999s %19999s %19999s", kind, h1, h2, h3);
             size_t ml = unhex(h1, a, sizeof a), e32 = unhex(h2, b, sizeof b), e64 = unhex(h3, c, sizeof c);
             uint8_t o[64];
             qpqc_shake256(a, ml, o, 32);
@@ -82,6 +105,12 @@ int main(int argc, char **argv) {
         }
     }
     fclose(f);
+    /* the shared degenerate-key file holds 3 levels x 2 keys */
+    if (strstr(path, "degenerate")) {
+        total++;
+        if (degenerate_cases == 6) pass++;
+        else fprintf(stderr, "FAIL expected 6 degenerate cases, read %d\n", degenerate_cases);
+    }
 
     /* roundtrip + helper sanity */
     uint8_t *pk, *sk, *sig = NULL, *hb;
@@ -172,6 +201,10 @@ int main(int argc, char **argv) {
                 qpqc_mldsa_verify(QPQC_MLDSA_DEFAULT, pk, pkl, NULL, 5, hb, hbl) >= 0 ||
                 qpqc_mldsa_verify(QPQC_MLDSA_DEFAULT, pk, pkl, hb, hbl, NULL, 4627) >= 0 ||
                 qpqc_mldsa_verify(NULL, pk, pkl, hb, hbl, hb, hbl) >= 0 ||
+                qpqc_mldsa_is_degenerate_public_key(NULL, pk, pkl) >= 0 ||
+                qpqc_mldsa_is_degenerate_public_key("ML-KEM-1024", pk, pkl) >= 0 ||
+                qpqc_mldsa_is_degenerate_public_key(QPQC_MLDSA_DEFAULT, NULL, pkl) >= 0 ||
+                qpqc_mldsa_is_degenerate_public_key(QPQC_MLDSA_DEFAULT, pk, pkl) != 0 ||
                 qpqc_mlkem_encapsulate(QPQC_MLKEM_DEFAULT, NULL, 1568, &o, &ol, ss, &ssl) != QPQC_ERR ||
                 qpqc_mlkem_encapsulate(QPQC_MLKEM_DEFAULT, pk, 1568, &o, &ol, NULL, &ssl) != QPQC_ERR ||
                 qpqc_mlkem_decapsulate(QPQC_MLKEM_DEFAULT, sk, 3168, NULL, 1568, ss, &ssl) != QPQC_ERR ||

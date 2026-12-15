@@ -25,6 +25,8 @@ use qorechain_pqc::{mldsa, mlkem, shake256, pubkey_hash};
 let (pk, sk) = mldsa::default::keygen()?;
 let sig = mldsa::default::sign(&sk, message)?;
 assert!(mldsa::default::verify(&pk, message, &sig));
+// verify returns false for a key whose t1 part (every byte after rho) is all zero:
+assert!(!mldsa::default::is_degenerate_public_key(&pk));
 
 // ML-KEM-1024 key encapsulation
 let (ek, dk) = mlkem::default::keygen()?;

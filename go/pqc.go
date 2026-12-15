@@ -27,7 +27,7 @@ import (
 	"golang.org/x/crypto/sha3"
 )
 
-const Version = "0.2.4"
+const Version = "0.2.5"
 
 // errNoScheme is returned by every method of a SigScheme or KemScheme that has
 // no scheme inside, such as the zero value. Use the package handles (MLDSA87,

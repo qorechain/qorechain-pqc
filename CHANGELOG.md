@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.2.5] - unreleased
+
+### Fixed
+
+- **Every binding now refuses degenerate ML-DSA public keys (all zero, or a zero t1
+  vector) in verify, matching the Go binding.** A public key of the right size whose t1
+  part (every byte after the 32-byte rho) is all zero, including the all-zero key, now
+  makes ML-DSA verify return false in JS/TS, Python, Rust and Java, and 0 in C, at every
+  level (44, 65 and 87). Each binding exposes the check under the Go name in its own
+  idiom: `isDegeneratePublicKey` (JS), `is_degenerate_public_key` (Python, Rust),
+  `mldsaIsDegeneratePublicKey` (Java) and `qpqc_mldsa_is_degenerate_public_key` (C).
+  None of the bindings has a separate public key import or parse function, so verify is
+  the one place the check applies. Valid keys and signatures are unaffected and still
+  match `/vectors`.
+
+### Added
+
+- **Shared degenerate-key vectors.** `vectors/ml-dsa-degenerate.json` (flat copy
+  `vectors/ml-dsa-degenerate.flat.txt` for C and Java) holds, for ML-DSA-44, 65 and 87,
+  an all-zero key and a zero-t1 key with a non-zero rho, each with a message and a
+  signature that a plain FIPS-204 verifier accepts. `scripts/gen-vectors.mjs` generates
+  them and checks that. Every binding's tests (JS, Python, Rust, Go, Java, C) refuse each
+  case and still accept the existing vectors.
+
 ## [0.2.4] - unreleased
 
 ### Fixed

@@ -39,6 +39,22 @@ function requireBytes(fn, arg, v, len) {
   }
 }
 
+// ML-DSA public keys start with the 32-byte public-matrix seed rho (all
+// levels); the rest is t1.
+const MLDSA_RHO_LEN = 32;
+
+// isDegeneratePublicKey is the single place that decides which ML-DSA public
+// keys are degenerate: exactly `length` bytes with every byte after rho zero
+// (t1 = 0, which includes the all-zero key). Mirrors the Go binding's
+// IsDegeneratePublicKey.
+function isDegeneratePublicKey(publicKey, length) {
+  if (!isBytes(publicKey) || publicKey.length !== length || length <= MLDSA_RHO_LEN) return false;
+  for (let i = MLDSA_RHO_LEN; i < publicKey.length; i++) {
+    if (publicKey[i] !== 0) return false;
+  }
+  return true;
+}
+
 function wrapSig(scheme, name) {
   const L = SIG_LENGTHS[name];
   return {
@@ -63,13 +79,24 @@ function wrapSig(scheme, name) {
         ? scheme.sign(message, secretKey) // noble's default: hedged (random rnd)
         : scheme.sign(message, secretKey, { extraEntropy: false });
     },
+    // isDegeneratePublicKey(publicKey) -> boolean. True for a key of this
+    // level's exact size whose t1 part (every byte after the 32-byte rho) is
+    // all zero, which includes the all-zero key. With t1 = 0 the verification
+    // equation no longer depends on the challenge, so anyone can produce a
+    // signature that verifies for any message without a secret key. Every byte
+    // string of the right length decodes as a public key, so this has to be
+    // checked explicitly. Keys of any other length and non-byte values are not
+    // judged here and return false (verify refuses them). verify calls this.
+    isDegeneratePublicKey: (publicKey) => isDegeneratePublicKey(publicKey, L.publicKey),
     // verify(publicKey, message, signature) -> boolean. Never throws: any
     // malformed input (wrong-length key or signature, non-byte message, …) is
-    // simply not a valid signature, so it returns false.
+    // simply not a valid signature, so it returns false, and so does a key
+    // that isDegeneratePublicKey flags.
     verify: (publicKey, message, signature) => {
       if (!isBytes(publicKey) || publicKey.length !== L.publicKey) return false;
       if (!isBytes(signature) || signature.length !== L.signature) return false;
       if (!isBytes(message)) return false;
+      if (isDegeneratePublicKey(publicKey, L.publicKey)) return false;
       try {
         return scheme.verify(signature, message, publicKey) === true;
       } catch {
@@ -247,4 +274,4 @@ export function batchVerify(scheme, items) {
   return -1;
 }
 
-export const VERSION = '0.2.4';
+export const VERSION = '0.2.5';

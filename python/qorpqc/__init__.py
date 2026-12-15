@@ -20,7 +20,7 @@ from typing import Callable, Optional, Tuple
 
 import oqs  # liboqs-python
 
-__version__ = "0.2.4"
+__version__ = "0.2.5"
 
 # liboqs's ML-DSA signs hedged: it draws the 32-byte FIPS-204 `rnd` from
 # OQS_randombytes, and liboqs has no API to pass rnd in. This module signs
@@ -143,6 +143,10 @@ def _require_bytes(fn: str, arg: str, value, length=None) -> bytes:
     return value
 
 
+# ML-DSA public keys start with the 32-byte public-matrix seed rho (all levels);
+# the rest is t1.
+_MLDSA_RHO_LEN = 32
+
 MLDSA_DEFAULT = "ml-dsa-87"
 MLKEM_DEFAULT = "ml-kem-1024"
 
@@ -202,14 +206,35 @@ class MlDsa:
                 "qorpqc: the liboqs RNG was replaced; register custom RNGs with qorpqc.set_rng")
         return sig
 
+    def is_degenerate_public_key(self, public_key) -> bool:
+        """Return True iff ``public_key`` is a key of this level's exact size
+        whose t1 part (every byte after the 32-byte rho) is all zero, which
+        includes the all-zero key. With t1 = 0 the verification equation no
+        longer depends on the challenge, so anyone can produce a signature that
+        verifies for any message without a secret key. Every byte string of the
+        right length decodes as a public key, so this has to be checked
+        explicitly. Keys of any other length and non-bytes values are not judged
+        here and return False (:meth:`verify` refuses them). This is the single
+        place that decides which keys are degenerate; :meth:`verify` calls it.
+        Mirrors the Go binding's ``IsDegeneratePublicKey``."""
+        if not _is_bytes(public_key):
+            return False
+        public_key = bytes(public_key)
+        if len(public_key) != self.public_key_len or len(public_key) <= _MLDSA_RHO_LEN:
+            return False
+        return not any(public_key[_MLDSA_RHO_LEN:])
+
     def verify(self, public_key: bytes, message: bytes, signature: bytes) -> bool:
         """Return True iff ``signature`` is valid over ``message`` under
         ``public_key``. Never raises: a wrong-length key or signature, a
-        non-bytes argument or any other malformed input returns False."""
+        non-bytes argument or any other malformed input returns False, and so
+        does a key that :meth:`is_degenerate_public_key` flags."""
         if not (_is_bytes(public_key) and _is_bytes(message) and _is_bytes(signature)):
             return False
         public_key, message, signature = bytes(public_key), bytes(message), bytes(signature)
         if len(public_key) != self.public_key_len or len(signature) != self.signature_len:
+            return False
+        if self.is_degenerate_public_key(public_key):
             return False
         try:
             with oqs.Signature(self.alg) as s:

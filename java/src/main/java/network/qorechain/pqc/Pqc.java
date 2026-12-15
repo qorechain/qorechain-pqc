@@ -35,7 +35,7 @@ import org.bouncycastle.pqc.crypto.mlkem.MLKEMPublicKeyParameters;
  * against the shared vectors in {@code /vectors}.
  */
 public final class Pqc {
-    public static final String VERSION = "0.2.4";
+    public static final String VERSION = "0.2.5";
 
     private Pqc() {}
 
@@ -230,10 +230,41 @@ public final class Pqc {
         }
     }
 
+    /** Size of rho, the public-matrix seed at the start of an ML-DSA public key (all levels). */
+    private static final int MLDSA_RHO_LEN = 32;
+
+    /**
+     * Reports whether {@code publicKey} is an ML-DSA key of the level's exact size
+     * whose t1 part (every byte after the 32-byte rho) is all zero, which
+     * includes the all-zero key. With t1 = 0 the verification equation no longer
+     * depends on the challenge, so anyone can produce a signature that verifies
+     * for any message without a secret key. Every byte string of the right
+     * length decodes as a public key, so this has to be checked explicitly.
+     * Keys of any other length, a null key and a null or unknown level are not
+     * judged here and return false ({@link #mldsaVerify} refuses them). This is
+     * the single place that decides which keys are degenerate; mldsaVerify
+     * calls it. Mirrors the Go binding's {@code IsDegeneratePublicKey}.
+     */
+    public static boolean mldsaIsDegeneratePublicKey(String level, byte[] publicKey) {
+        if (level == null || publicKey == null) return false;
+        final int length;
+        try {
+            length = mldsaPublicKeyLength(level);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+        if (publicKey.length != length || length <= MLDSA_RHO_LEN) return false;
+        for (int i = MLDSA_RHO_LEN; i < publicKey.length; i++) {
+            if (publicKey[i] != 0) return false;
+        }
+        return true;
+    }
+
     /**
      * Verify {@code signature} over {@code message} under {@code publicKey}.
      * Never throws: a null or unknown level, a null or wrong-length public key or
-     * signature, a null message or any other malformed input returns false.
+     * signature, a null message or any other malformed input returns false. A
+     * key that {@link #mldsaIsDegeneratePublicKey} flags returns false.
      */
     public static boolean mldsaVerify(String level, byte[] publicKey, byte[] message, byte[] signature) {
         if (level == null || publicKey == null || message == null || signature == null) return false;
@@ -245,6 +276,7 @@ public final class Pqc {
         }
         if (publicKey.length != mldsaPublicKeyLength(level)) return false;
         if (signature.length != mldsaSignatureLength(level)) return false;
+        if (mldsaIsDegeneratePublicKey(level, publicKey)) return false;
         try {
             MLDSAPublicKeyParameters pk = new MLDSAPublicKeyParameters(params, publicKey);
             MLDSASigner signer = new MLDSASigner();

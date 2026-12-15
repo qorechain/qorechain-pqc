@@ -11,7 +11,13 @@ export interface SigScheme {
   readonly name: string;
   keygen(seed?: Uint8Array): KeyPair;
   sign(secretKey: Uint8Array, message: Uint8Array, opts?: SignOptions): Uint8Array;
-  /** Never throws: malformed input returns false. */
+  /**
+   * True for a key of this level's exact size whose t1 part (every byte after
+   * the 32-byte rho) is all zero, including the all-zero key. Such a key
+   * protects nothing; verify returns false for it. Other lengths return false.
+   */
+  isDegeneratePublicKey(publicKey: Uint8Array): boolean;
+  /** Never throws: malformed input, and a key isDegeneratePublicKey flags, return false. */
   verify(publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean;
 }
 export interface KemScheme {

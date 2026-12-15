@@ -63,7 +63,17 @@ int qpqc_mldsa_sign(const char *alg, const uint8_t *sk, size_t sk_len,
 int qpqc_mldsa_sign_hedged(const char *alg, const uint8_t *sk, size_t sk_len,
                            const uint8_t *msg, size_t msg_len, uint8_t **sig, size_t *sig_len);
 
-/* ML-DSA: verify. Returns 1 if valid, 0 if invalid, <0 on error. */
+/* ML-DSA: 1 if `pk` is a key of the level's exact size whose t1 part (every
+ * byte after the 32-byte rho) is all zero, which includes the all-zero key; 0
+ * otherwise (keys of any other length are not judged here; verify refuses them
+ * on length); <0 for a NULL or unsupported alg or a NULL pk. With t1 = 0 the
+ * verification equation no longer depends on the challenge, so anyone can
+ * produce a signature that verifies for any message without a secret key.
+ * qpqc_mldsa_verify returns 0 for such a key. */
+int qpqc_mldsa_is_degenerate_public_key(const char *alg, const uint8_t *pk, size_t pk_len);
+
+/* ML-DSA: verify. Returns 1 if valid, 0 if invalid (including a key that
+ * qpqc_mldsa_is_degenerate_public_key flags), <0 on error. */
 int qpqc_mldsa_verify(const char *alg, const uint8_t *pk, size_t pk_len,
                       const uint8_t *msg, size_t msg_len, const uint8_t *sig, size_t sig_len);
 

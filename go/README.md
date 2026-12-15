@@ -41,7 +41,9 @@ Level values: `MLDSA44/65/87`, `MLKEM512/768/1024` (`MLDSA`/`MLKEM` are the L5 d
 
 Use these package values; a `SigScheme{}` or `KemScheme{}` built by hand has no scheme inside,
 and its methods return an error (`Verify` returns false). `Encapsulate` refuses an
-encapsulation key whose t_hat part is all zero.
+encapsulation key whose t_hat part is all zero. `Verify` returns false for an ML-DSA public
+key whose t1 part (every byte after the 32-byte rho) is all zero; `IsDegeneratePublicKey`
+exposes that check.
 
 ## Interop
 

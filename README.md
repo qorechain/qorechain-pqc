@@ -40,7 +40,8 @@ Post-quantum cryptography for [QoreChain](https://github.com/qorechain) — **st
 keygen()                              -> (publicKey, secretKey)
 keygenFromSeed(seed)                  -> (publicKey, secretKey)   # 32-byte FIPS-204 xi
 sign(secretKey, message)              -> signature                # DETERMINISTIC
-verify(publicKey, message, signature) -> bool
+verify(publicKey, message, signature) -> bool                     # false for a degenerate key
+isDegeneratePublicKey(publicKey)      -> bool                     # t1 (bytes after rho) all zero
 
 kem.keygen()                          -> (publicKey, secretKey)
 kem.encapsulate(publicKey)            -> (cipherText, sharedSecret)
@@ -119,6 +120,14 @@ expanded secret key where it expects its 32-byte seed (see the
 > (`{hedged: true}` / `sign_hedged` / `SignHedged` / `mldsaSignHedged` / `qpqc_mldsa_sign_hedged`)
 > and is equally accepted by the chain. (The liboqs-backed C and Python bindings have no seeded
 > keygen; their vector tests use the expanded `secretKey` field instead.)
+
+> **Degenerate ML-DSA public keys are refused in every binding (0.2.5).** A key of the
+> right size whose t1 part (every byte after the 32-byte rho) is all zero, including
+> the all-zero key, makes `verify` return false (C: 0). Each binding exposes the check:
+> `isDegeneratePublicKey` (JS) / `is_degenerate_public_key` (Python, Rust) /
+> `IsDegeneratePublicKey` (Go) / `mldsaIsDegeneratePublicKey` (Java) /
+> `qpqc_mldsa_is_degenerate_public_key` (C). The shared cases are in
+> `vectors/ml-dsa-degenerate.json` (flat copy `vectors/ml-dsa-degenerate.flat.txt`).
 
 ### Quick start
 

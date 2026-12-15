@@ -177,12 +177,37 @@ int qpqc_mldsa_sign_hedged(const char *alg, const uint8_t *sk, size_t sk_len,
     return rc;
 }
 
+/* Size of rho, the public-matrix seed at the start of an ML-DSA public key (all
+ * levels). The rest of the key is t1. */
+#define QPQC_MLDSA_RHO_LEN 32
+
+/* The single place that decides which ML-DSA public keys are degenerate: the
+ * level's exact size with every byte after rho zero. Mirrors the Go binding's
+ * IsDegeneratePublicKey. */
+static int mldsa_degenerate(const OQS_SIG *s, const uint8_t *pk, size_t pk_len) {
+    if (pk_len != s->length_public_key || pk_len <= QPQC_MLDSA_RHO_LEN) return 0;
+    for (size_t i = QPQC_MLDSA_RHO_LEN; i < pk_len; i++) {
+        if (pk[i] != 0) return 0;
+    }
+    return 1;
+}
+
+int qpqc_mldsa_is_degenerate_public_key(const char *alg, const uint8_t *pk, size_t pk_len) {
+    if (!alg || !pk) return QPQC_ERR;
+    OQS_SIG *s = qpqc_sig_new(alg);
+    if (!s) return QPQC_ERR;
+    int r = mldsa_degenerate(s, pk, pk_len);
+    OQS_SIG_free(s);
+    return r;
+}
+
 int qpqc_mldsa_verify(const char *alg, const uint8_t *pk, size_t pk_len,
                       const uint8_t *msg, size_t msg_len, const uint8_t *sig, size_t sig_len) {
     if (!alg || !pk || !in_ok(msg, msg_len) || !in_ok(sig, sig_len)) return QPQC_ERR;
     OQS_SIG *s = qpqc_sig_new(alg);
     if (!s) return QPQC_ERR;
     if (pk_len != s->length_public_key) { OQS_SIG_free(s); return QPQC_ERR; }
+    if (mldsa_degenerate(s, pk, pk_len)) { OQS_SIG_free(s); return 0; }
     OQS_STATUS st = OQS_SIG_verify(s, msg, msg_len, sig, sig_len, pk);
     OQS_SIG_free(s);
     return st == OQS_SUCCESS ? 1 : 0;

@@ -204,6 +204,17 @@ pub fn try_hybrid_sign_bytes(
 
 /// ML-DSA (FIPS-204) signatures.
 pub mod mldsa {
+    /// Size of rho, the public-matrix seed at the start of an ML-DSA public key
+    /// (all levels). The rest of the key is t1.
+    const RHO_LEN: usize = 32;
+
+    /// The single place that decides which ML-DSA public keys are degenerate:
+    /// exactly `len` bytes with every byte after rho zero. Mirrors the Go
+    /// binding's `IsDegeneratePublicKey`.
+    fn is_degenerate_public_key(public_key: &[u8], len: usize) -> bool {
+        public_key.len() == len && len > RHO_LEN && public_key[RHO_LEN..].iter().all(|&b| b == 0)
+    }
+
     macro_rules! mldsa_level {
         ($modname:ident, $fips:path, $pk_len:expr, $sk_len:expr, $sig_len:expr) => {
             pub mod $modname {
@@ -258,7 +269,23 @@ pub mod mldsa {
                     Ok(sig.to_vec())
                 }
 
+                /// Reports whether `public_key` is a key of this level's exact
+                /// size whose t1 part (every byte after the 32-byte rho) is all
+                /// zero, which includes the all-zero key. With t1 = 0 the
+                /// verification equation no longer depends on the challenge, so
+                /// anyone can produce a signature that verifies for any message
+                /// without a secret key. Every byte string of the right length
+                /// decodes as a public key, so this has to be checked
+                /// explicitly. Keys of any other length are not judged here
+                /// ([`verify`] refuses them on length). [`verify`] calls this.
+                pub fn is_degenerate_public_key(public_key: &[u8]) -> bool {
+                    super::is_degenerate_public_key(public_key, PUBLIC_KEY_LEN)
+                }
+
                 /// Verify `signature` over `message` under `public_key`.
+                ///
+                /// Returns false for a key that [`is_degenerate_public_key`]
+                /// flags.
                 pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
                     let pk_arr: [u8; PUBLIC_KEY_LEN] = match public_key.try_into() {
                         Ok(a) => a,
@@ -268,6 +295,9 @@ pub mod mldsa {
                         Ok(a) => a,
                         Err(_) => return false,
                     };
+                    if is_degenerate_public_key(&pk_arr) {
+                        return false;
+                    }
                     match scheme::PublicKey::try_from_bytes(pk_arr) {
                         Ok(pk) => pk.verify(message, &sig_arr, &[]),
                         Err(_) => false,
@@ -355,4 +385,4 @@ pub mod mlkem {
     pub use ml_kem_1024 as default;
 }
 
-pub const VERSION: &str = "0.2.4";
+pub const VERSION: &str = "0.2.5";

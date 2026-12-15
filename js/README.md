@@ -56,7 +56,7 @@ const signBytes = hybridSignBytes(version, chainId, b0, authInfo);
 
 `signBytesVersionFor(chainId, height)` and the single-name `SIGN_BYTES_V2_UPGRADE` (now `'v3.2.0'`) remain for compatibility but are deprecated: querying only one name misreads a network that switched under the other.
 
-Input checking: `verify` (and therefore `batchVerify`) never throws — a wrong-length key or signature, a non-byte message or any other malformed input returns `false`. `keygen(seed)`, `sign`, `encapsulate` and `decapsulate` throw an `Error` naming the bad argument and its expected length.
+Input checking: `verify` (and therefore `batchVerify`) never throws: a wrong-length key or signature, a non-byte message or any other malformed input returns `false`, and so does a public key whose t1 part (every byte after the 32-byte rho) is all zero (`mldsa87.isDegeneratePublicKey(publicKey)` exposes that check). `keygen(seed)`, `sign`, `encapsulate` and `decapsulate` throw an `Error` naming the bad argument and its expected length.
 
 ## Interop
 

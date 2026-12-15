@@ -16,7 +16,7 @@ Backed by [Bouncy Castle](https://www.bouncycastle.org/).
 <dependency>
   <groupId>io.github.qorechain</groupId>
   <artifactId>qorechain-pqc</artifactId>
-  <version>0.2.4</version>
+  <version>0.2.5</version>
 </dependency>
 ```
 
@@ -55,7 +55,9 @@ byte[] signBytes = Pqc.hybridSignBytes(version, chainId, bodyWithoutPqcExt, auth
 
 Input checking: every method checks its arguments for null and exact length
 before they reach Bouncy Castle. `mldsaVerify` returns `false` on any malformed
-input; every other method throws `IllegalArgumentException` naming the argument.
+input, and for an ML-DSA public key whose t1 part (every byte after the 32-byte rho) is all
+zero (`mldsaIsDegeneratePublicKey(level, publicKey)` exposes that check); every other method
+throws `IllegalArgumentException` naming the argument.
 
 ## Interop
 
