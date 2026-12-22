@@ -19,16 +19,27 @@ export interface SigScheme {
   isDegeneratePublicKey(publicKey: Uint8Array): boolean;
   /** Never throws: malformed input, and a key isDegeneratePublicKey flags, return false. */
   verify(publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean;
+  /** The chain's key structure rule; only ML-DSA-65 and ML-DSA-87 keys are judged. Never throws. */
+  isWeakPublicKey(publicKey: Uint8Array): boolean;
 }
 export interface KemScheme {
   readonly name: string;
   keygen(seed?: Uint8Array): KeyPair;
   encapsulate(publicKey: Uint8Array): { cipherText: Uint8Array; sharedSecret: Uint8Array };
   decapsulate(secretKey: Uint8Array, cipherText: Uint8Array): Uint8Array;
+  /** The chain's key structure rule; only ML-KEM-1024 keys are judged. Never throws. */
+  isWeakPublicKey(publicKey: Uint8Array): boolean;
 }
 export const mldsa44: SigScheme; export const mldsa65: SigScheme; export const mldsa87: SigScheme;
 export const mlkem512: KemScheme; export const mlkem768: KemScheme; export const mlkem1024: KemScheme;
 export const mldsa: SigScheme; export const mlkem: KemScheme;
+/**
+ * Whether publicKey fails the chain's key structure rule (version 2): its public
+ * vector is not the shape an honest key generation produces. Only 'ml-dsa-65',
+ * 'ml-dsa-87' and 'ml-kem-1024' keys of the exact size are judged; anything
+ * else returns false. Never throws.
+ */
+export function isWeakPublicKey(algorithm: string, publicKey: Uint8Array): boolean;
 export function shake256(data: Uint8Array, outLen?: number): Uint8Array;
 export function pubkeyHash(publicKey: Uint8Array, len?: number): Uint8Array;
 export type SignBytesVersion = 'v1' | 'v2';

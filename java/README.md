@@ -16,7 +16,7 @@ Backed by [Bouncy Castle](https://www.bouncycastle.org/).
 <dependency>
   <groupId>io.github.qorechain</groupId>
   <artifactId>qorechain-pqc</artifactId>
-  <version>0.2.5</version>
+  <version>0.2.6</version>
 </dependency>
 ```
 
@@ -58,6 +58,10 @@ before they reach Bouncy Castle. `mldsaVerify` returns `false` on any malformed
 input, and for an ML-DSA public key whose t1 part (every byte after the 32-byte rho) is all
 zero (`mldsaIsDegeneratePublicKey(level, publicKey)` exposes that check); every other method
 throws `IllegalArgumentException` naming the argument.
+
+`Pqc.isWeakPublicKey(level, publicKey)` applies the chain's key structure rule to
+ML-DSA-65, ML-DSA-87 and ML-KEM-1024 keys and never throws; other levels are not
+judged. `mlkemEncapsulate("ml-kem-1024", ...)` refuses a key that fails it.
 
 ## Interop
 

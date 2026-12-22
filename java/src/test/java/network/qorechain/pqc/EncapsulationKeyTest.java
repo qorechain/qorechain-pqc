@@ -2,6 +2,7 @@ package network.qorechain.pqc;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,7 +15,8 @@ import org.junit.jupiter.api.Test;
 /**
  * ML-KEM encapsulation keys: ByteEncode12(t_hat) || rho. mlkemEncapsulate
  * refuses a key whose t_hat part is all zero; the FIPS 203 modulus check still
- * applies, and a key with any non-zero t_hat byte is accepted.
+ * applies. At ML-KEM-512 / 768 a key with any non-zero t_hat byte is accepted;
+ * at ML-KEM-1024 the key structure rule applies (KeyStructureTest).
  */
 class EncapsulationKeyTest {
 
@@ -43,10 +45,16 @@ class EncapsulationKeyTest {
     }
 
     @Test
-    void acceptsOneNonZeroCoefficient() {
+    void oneNonZeroCoefficient() {
         for (String[] l : LEVELS) {
             byte[] ek = zeroTHatKey(Integer.parseInt(l[1]));
             ek[0] = 1;
+            if (l[0].equals("ml-kem-1024")) {
+                String m = assertThrows(IllegalArgumentException.class,
+                    () -> Pqc.mlkemEncapsulate(l[0], ek)).getMessage();
+                assertTrue(m.contains("honest key generation"), m);
+                continue;
+            }
             byte[][] r = Pqc.mlkemEncapsulate(l[0], ek);
             assertEquals(32, r[1].length);
         }
@@ -54,9 +62,12 @@ class EncapsulationKeyTest {
 
     @Test
     void keepsModulusCheck() {
-        byte[] ek = zeroTHatKey(1568);
+        // An honest key with its first coefficient set to 4095 >= q: the key
+        // structure rule passes it, the FIPS 203 modulus check does not.
+        byte[] ek = Pqc.mlkemKeygen("ml-kem-1024")[0];
         ek[0] = (byte) 0xff;
-        ek[1] = 0x0f; // first coefficient 4095 >= q
+        ek[1] |= 0x0f;
+        assertFalse(Pqc.isWeakPublicKey("ml-kem-1024", ek));
         assertThrows(RuntimeException.class, () -> Pqc.mlkemEncapsulate("ml-kem-1024", ek));
     }
 

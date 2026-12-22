@@ -24,17 +24,24 @@ class EncapsulationKey(unittest.TestCase):
                     k.encapsulate(bytes(pk_len))
 
     def test_accepts_one_non_zero_coefficient(self):
-        k = pqc.MlKem("ml-kem-1024")
-        ek = zero_t_hat_key(1568)
-        ek[0] = 1
-        ct, ss = k.encapsulate(bytes(ek))
-        self.assertEqual(len(ct), 1568)
-        self.assertEqual(len(ss), 32)
+        # ML-KEM-512 / 768 keys are judged only by the all-zero check. At
+        # ML-KEM-1024 the key structure rule refuses such a key
+        # (test_keystructure.py).
+        for level in ("ml-kem-512", "ml-kem-768"):
+            k = pqc.MlKem(level)
+            ek = zero_t_hat_key(k.public_key_len)
+            ek[0] = 1
+            ct, ss = k.encapsulate(bytes(ek))
+            self.assertEqual(len(ct), k.ciphertext_len)
+            self.assertEqual(len(ss), 32)
 
     def test_keeps_modulus_check(self):
+        # An honest key with its first coefficient set to 4095 >= q: the key
+        # structure rule passes it, the FIPS 203 modulus check does not.
         k = pqc.MlKem("ml-kem-1024")
-        ek = zero_t_hat_key(1568)
-        ek[0], ek[1] = 0xFF, 0x0F  # first coefficient 4095 >= q
+        ek = bytearray(k.keygen()[0])
+        ek[0], ek[1] = 0xFF, ek[1] | 0x0F
+        self.assertFalse(k.is_weak_public_key(bytes(ek)))
         with self.assertRaises(Exception):
             k.encapsulate(bytes(ek))
 

@@ -35,12 +35,16 @@ test_rng: test_rng.c libqorechain_pqc.a
 test_inputs: test_inputs.c libqorechain_pqc.a
 	$(CC) $(ALL_CFLAGS) test_inputs.c libqorechain_pqc.a $(ALL_LIBS) -o $@
 
-test: test_vectors test_rng test_inputs
+test_keystructure: test_keystructure.c libqorechain_pqc.a
+	$(CC) $(ALL_CFLAGS) test_keystructure.c libqorechain_pqc.a $(ALL_LIBS) -o $@
+
+test: test_vectors test_rng test_inputs test_keystructure
 	./test_vectors $(if $(VECTORS),$(VECTORS),../vectors/flat.txt)
 	./test_vectors ../vectors/signbytes-kat-v3.1.98.flat.txt
 	./test_vectors ../vectors/ml-dsa-degenerate.flat.txt
 	./test_rng
 	./test_inputs
+	./test_keystructure ../vectors/key-structure-v2.flat.txt
 
 clean:
-	rm -f *.o *.a test_vectors test_rng test_inputs
+	rm -f *.o *.a test_vectors test_rng test_inputs test_keystructure

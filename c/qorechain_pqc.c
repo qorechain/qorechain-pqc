@@ -64,17 +64,179 @@ static OQS_KEM *qpqc_kem_new(const char *alg) {
  * 32 bytes at every level. */
 #define QPQC_MLKEM_RHO_LEN 32
 
+/* ---- Key structure rule (version 2, as the chain applies it) ----
+ *
+ * Every byte string of the right length decodes as an ML-DSA public key or an
+ * ML-KEM encapsulation key, including vectors no honest key generation
+ * produces. The chain refuses such keys. Only ML-DSA-65, ML-DSA-87 and
+ * ML-KEM-1024 are judged, as the chain does.
+ *
+ * Version 1, for every polynomial of the public vector: ML-DSA t1 (10-bit
+ * coefficients) has at least 64 of 256 in [64, 959]; ML-KEM t_hat (12-bit
+ * coefficients) has at least 64 of 256 in [208, 3120]. Version 2 adds: ML-DSA
+ * t1 has at least 64 of 256 in [64, 447] or [576, 959]; for ML-DSA-87 the
+ * key structure probe (QPQC_KS_PROBE) does not verify; for ML-KEM-1024,
+ * t = NTT^-1(t_hat) (FIPS 203 Algorithm 10) has at least 64 of 256
+ * coefficients whose centred value (in (-q/2, q/2]) is larger than 208 in
+ * absolute value. An honest key fails any of these with probability below
+ * 1e-62. */
+#define QPQC_KS_MIN 64
+#define QPQC_KS_N 256
+#define QPQC_KS_T1_POLY 320
+#define QPQC_KS_THAT_POLY 384
+#define QPQC_KS_Q 3329
+#define QPQC_KS_MLDSA87_SIG_LEN (64 + 7 * 640 + 83)
+static const char QPQC_KS_PROBE[] = "qorechain pqc key structure probe v2";
+
+static int ks_weak_t1(const uint8_t *t1, int k) {
+    for (int p = 0; p < k; p++) {
+        const uint8_t *b = t1 + (size_t)p * QPQC_KS_T1_POLY;
+        int mid = 0, band = 0;
+        for (int i = 0; i < QPQC_KS_T1_POLY; i += 5) {
+            unsigned c[4] = {
+                b[i] | (unsigned)(b[i + 1] & 0x03) << 8,
+                (unsigned)(b[i + 1] >> 2) | (unsigned)(b[i + 2] & 0x0f) << 6,
+                (unsigned)(b[i + 2] >> 4) | (unsigned)(b[i + 3] & 0x3f) << 4,
+                (unsigned)(b[i + 3] >> 6) | (unsigned)b[i + 4] << 2,
+            };
+            for (int j = 0; j < 4; j++) {
+                if (c[j] >= 64 && c[j] <= 959) {
+                    mid++;
+                    if (c[j] <= 447 || c[j] >= 576) band++;
+                }
+            }
+        }
+        if (mid < QPQC_KS_MIN || band < QPQC_KS_MIN) return 1;
+    }
+    return 0;
+}
+
+/* FIPS 203 Algorithm 10 (NTT^-1) on coefficients reduced mod q, with zetas
+ * 17^BitRev7(i) mod q, ending with the factor 128^-1 = 3303 mod q. */
+static void ks_inv_ntt(uint32_t f[QPQC_KS_N]) {
+    uint32_t zetas[128];
+    for (int i = 0; i < 128; i++) {
+        int r = 0;
+        for (int b = 0; b < 7; b++) if (i & (1 << b)) r |= 1 << (6 - b);
+        uint32_t v = 1;
+        for (int e = 0; e < r; e++) v = v * 17 % QPQC_KS_Q;
+        zetas[i] = v;
+    }
+    int i = 127;
+    for (int len = 2; len <= 128; len <<= 1) {
+        for (int start = 0; start < QPQC_KS_N; start += 2 * len) {
+            uint32_t zeta = zetas[i--];
+            for (int j = start; j < start + len; j++) {
+                uint32_t t = f[j];
+                f[j] = (t + f[j + len]) % QPQC_KS_Q;
+                f[j + len] = zeta * ((f[j + len] + QPQC_KS_Q - t) % QPQC_KS_Q) % QPQC_KS_Q;
+            }
+        }
+    }
+    for (int j = 0; j < QPQC_KS_N; j++) f[j] = f[j] * 3303 % QPQC_KS_Q;
+}
+
+static int ks_weak_t_hat(const uint8_t *t, int k) {
+    for (int p = 0; p < k; p++) {
+        const uint8_t *b = t + (size_t)p * QPQC_KS_THAT_POLY;
+        uint32_t f[QPQC_KS_N];
+        int mid = 0;
+        for (int i = 0, j = 0; i < QPQC_KS_THAT_POLY; i += 3, j += 2) {
+            uint32_t c0 = b[i] | (uint32_t)(b[i + 1] & 0x0f) << 8;
+            uint32_t c1 = (uint32_t)(b[i + 1] >> 4) | (uint32_t)b[i + 2] << 4;
+            if (c0 >= 208 && c0 <= 3120) mid++;
+            if (c1 >= 208 && c1 <= 3120) mid++;
+            f[j] = c0 % QPQC_KS_Q;
+            f[j + 1] = c1 % QPQC_KS_Q;
+        }
+        if (mid < QPQC_KS_MIN) return 1;
+        ks_inv_ntt(f);
+        int n = 0;
+        for (int j = 0; j < QPQC_KS_N; j++) {
+            int32_t c = (int32_t)f[j];
+            if (c > QPQC_KS_Q / 2) c -= QPQC_KS_Q;
+            if (c > 208 || c < -208) n++;
+        }
+        if (n < QPQC_KS_MIN) return 1;
+    }
+    return 0;
+}
+
+/* SHAKE-256 over up to three parts; returns 1 on success. */
+static int ks_shake(uint8_t *out, size_t n, const uint8_t *a, size_t al, const uint8_t *b, size_t bl,
+                    const uint8_t *c, size_t cl) {
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    if (!ctx) return 0;
+    int ok = EVP_DigestInit_ex(ctx, EVP_shake256(), NULL) == 1 &&
+             (!al || EVP_DigestUpdate(ctx, a, al) == 1) && (!bl || EVP_DigestUpdate(ctx, b, bl) == 1) &&
+             (!cl || EVP_DigestUpdate(ctx, c, cl) == 1) && EVP_DigestFinalXOF(ctx, out, n) == 1;
+    EVP_MD_CTX_free(ctx);
+    return ok;
+}
+
+/* The key structure probe for an ML-DSA-87 key (2592 bytes) and msg (pure
+ * ML-DSA, empty context): c~ = H(mu || w1Encode(0)), z = 0, h = 0, written to
+ * sig (QPQC_KS_MLDSA87_SIG_LEN bytes). Not part of the public header; the C
+ * test checks its bytes against the shared vectors. Returns 1 on success. */
+int qpqc_internal_key_structure_probe_mldsa87(const uint8_t *pk, const uint8_t *msg, size_t msg_len, uint8_t *sig) {
+    static const uint8_t ctx0[2] = {0, 0}; /* M' = 0x00 || |ctx| = 0 || M */
+    static const uint8_t w1zero[8 * 128] = {0};
+    uint8_t tr[64], mu[64];
+    if (!ks_shake(tr, 64, pk, 2592, NULL, 0, NULL, 0) ||
+        !ks_shake(mu, 64, tr, 64, ctx0, 2, msg, msg_len) ||
+        !ks_shake(sig, 64, mu, 64, w1zero, sizeof w1zero, NULL, 0)) return 0;
+    /* z = 0 is stored as gamma1 = 2^19 in 20 bits: 00 00 08 00 80 per two
+     * coefficients. h = 0: 83 zero bytes. */
+    memset(sig + 64, 0, QPQC_KS_MLDSA87_SIG_LEN - 64);
+    for (size_t i = 64; i < 64 + 7 * 640; i += 5) { sig[i + 2] = 0x08; sig[i + 4] = 0x80; }
+    return 1;
+}
+
+/* Whether the key structure probe verifies under pk (liboqs FIPS 204
+ * verifier, empty context). A failure to build the probe counts as verifying,
+ * so the key is refused rather than judged without the probe. */
+static int ks_probe_verifies_mldsa87(const uint8_t *pk) {
+    static const size_t probe_len = sizeof QPQC_KS_PROBE - 1;
+    uint8_t sig[QPQC_KS_MLDSA87_SIG_LEN];
+    if (!qpqc_internal_key_structure_probe_mldsa87(pk, (const uint8_t *)QPQC_KS_PROBE, probe_len, sig)) return 1;
+    OQS_SIG *s = OQS_SIG_new("ML-DSA-87");
+    if (!s) return 1;
+    int ok = OQS_SIG_verify(s, (const uint8_t *)QPQC_KS_PROBE, probe_len, sig, sizeof sig, pk) == OQS_SUCCESS;
+    OQS_SIG_free(s);
+    return ok;
+}
+
+/* Key structure verdict for a canonical algorithm name: 1 weak, 0 not judged
+ * or not weak. */
+static int ks_is_weak(const char *name, const uint8_t *pk, size_t pk_len) {
+    if (!strcmp(name, "ML-DSA-65") && pk_len == 1952) return ks_weak_t1(pk + 32, 6);
+    if (!strcmp(name, "ML-DSA-87") && pk_len == 2592) return ks_weak_t1(pk + 32, 8) || ks_probe_verifies_mldsa87(pk);
+    if (!strcmp(name, "ML-KEM-1024") && pk_len == 1568) return ks_weak_t_hat(pk, 4);
+    return 0;
+}
+
 /* validate_encapsulation_key is the single place that decides which ML-KEM
  * encapsulation keys qpqc_mlkem_encapsulate refuses before liboqs sees them:
  * a key of the wrong size, and a key whose t_hat part is all zero (it decodes
  * and passes the FIPS 203 modulus check, but the shared secret encapsulated to
- * it can be computed from the ciphertext alone). liboqs still runs the FIPS 203
- * modulus check afterwards. Returns 1 if the key may be used. */
+ * it can be computed from the ciphertext alone). An ML-KEM-1024 key that fails
+ * the key structure rule is refused too; ML-KEM-512 and ML-KEM-768 keys are not
+ * judged by it. liboqs still runs the FIPS 203 modulus check afterwards.
+ * Returns 1 if the key may be used. */
 static int validate_encapsulation_key(const OQS_KEM *k, const uint8_t *pk, size_t pk_len) {
     if (pk_len != k->length_public_key || pk_len <= QPQC_MLKEM_RHO_LEN) return 0;
     uint8_t acc = 0;
     for (size_t i = 0; i < pk_len - QPQC_MLKEM_RHO_LEN; i++) acc |= pk[i];
-    return acc != 0;
+    if (acc == 0) return 0;
+    return !ks_is_weak(k->method_name, pk, pk_len);
+}
+
+int qpqc_is_weak_public_key(const char *alg, const uint8_t *pk, size_t pk_len) {
+    if (!alg || !in_ok(pk, pk_len)) return QPQC_ERR;
+    const char *name = qpqc_lookup(alg, qpqc_sig_algs, sizeof qpqc_sig_algs / sizeof qpqc_sig_algs[0]);
+    if (!name) name = qpqc_lookup(alg, qpqc_kem_algs, sizeof qpqc_kem_algs / sizeof qpqc_kem_algs[0]);
+    if (!name) return QPQC_ERR;
+    return ks_is_weak(name, pk, pk_len);
 }
 
 typedef void (*qpqc_rng_fn)(uint8_t *, size_t);

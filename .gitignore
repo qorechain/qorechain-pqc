@@ -20,6 +20,7 @@ c/*.a
 c/test_vectors
 c/test_rng
 c/test_inputs
+c/test_keystructure
 # Java
 java/target/
 # misc

@@ -85,10 +85,23 @@ int qpqc_mlkem_decapsulate(const char *alg, const uint8_t *sk, size_t sk_len,
 /* ML-KEM: encapsulate to `pk`. Caller must qpqc_free() *ct. ss_out is
  * QPQC_MLKEM_SHARED_SECRET_LEN (32) bytes. `pk` must be exactly the level's
  * encapsulation key size; a key whose t_hat part (everything before the final
- * 32-byte rho) is all zero is refused, and so is a key that fails the FIPS 203
- * modulus check. On any error *ct is NULL. */
+ * 32-byte rho) is all zero is refused, so is an ML-KEM-1024 key that fails the
+ * key structure rule (qpqc_is_weak_public_key), and so is a key that fails the
+ * FIPS 203 modulus check. On any error *ct is NULL. */
 int qpqc_mlkem_encapsulate(const char *alg, const uint8_t *pk, size_t pk_len,
                            uint8_t **ct, size_t *ct_len, uint8_t *ss_out, size_t *ss_len);
+
+/* Key structure rule (version 2, as the chain applies it): whether `pk`, a
+ * public key of `alg`, is not the shape an honest key generation produces.
+ * Judged: ML-DSA-65 and ML-DSA-87 (t1 coefficient ranges; for ML-DSA-87 also a
+ * key structure probe that must not verify) and ML-KEM-1024 (t_hat
+ * coefficient range and the inverse NTT of t_hat); version 1 of the rule, which
+ * covers all-zero keys, is included. Returns 1 if the key fails the rule, 0 if
+ * it passes or is not judged (ML-DSA-44, ML-KEM-512, ML-KEM-768, or a key that
+ * is not exactly the level's size), QPQC_ERR for an unsupported `alg` or a
+ * NULL `pk` with a non-zero length. qpqc_mlkem_encapsulate refuses every
+ * ML-KEM-1024 key this returns 1 for. */
+int qpqc_is_weak_public_key(const char *alg, const uint8_t *pk, size_t pk_len);
 
 /* Every function below refuses a NULL buffer with a non-zero length and NULL
  * output pointers with QPQC_ERR (verify: <0) instead of dereferencing them. */

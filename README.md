@@ -48,6 +48,8 @@ kem.encapsulate(publicKey)            -> (cipherText, sharedSecret)
 kem.decapsulate(secretKey, cipherText)-> sharedSecret
 
 shake256(data, outLen=32)             -> digest
+
+isWeakPublicKey(algorithm, publicKey) -> bool                     # chain key structure rule
 ```
 
 Blockchain helpers: `pubkeyHash(pk, len=20)` (pay-to-pubkey-hash registration) and
@@ -161,6 +163,11 @@ FIPS reference). **Every binding's test suite verifies the same vectors**, so a
 JS-signed ML-DSA signature verifies in Rust/Go/C/Python/Java, ML-KEM shared
 secrets match across all six, and SHAKE-256 digests are identical. CI runs all of
 them on every change. Regenerate with `node scripts/gen-vectors.mjs`.
+
+`vectors/key-structure-v2.json` holds public keys with the chain's verdict under its key
+structure rule (flat copy for C/Java from `scripts/gen-key-structure-flat.mjs`). Every
+binding's `isWeakPublicKey` / `is_weak_public_key` / `qpqc_is_weak_public_key` must agree with
+it; ML-KEM-1024 encapsulation (and, in Go, `Verify`) refuses the keys it marks.
 
 Beyond the fixed vectors, hedged (randomized) signatures interoperate too: a
 signature made hedged in any of the six languages verifies in all six (checked

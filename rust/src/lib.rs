@@ -10,6 +10,9 @@
 
 use sha3::digest::{ExtendableOutput, Update, XofReader};
 
+mod key_structure;
+pub use key_structure::{is_weak_public_key, PROBE_MESSAGE as KEY_STRUCTURE_PROBE_MESSAGE};
+
 /// SHAKE-256 (FIPS-202) with a 32-byte default digest.
 pub fn shake256(data: &[u8]) -> [u8; 32] {
     let mut out = [0u8; 32];
@@ -216,10 +219,17 @@ pub mod mldsa {
     }
 
     macro_rules! mldsa_level {
-        ($modname:ident, $fips:path, $pk_len:expr, $sk_len:expr, $sig_len:expr) => {
+        ($modname:ident, $name:expr, $fips:path, $pk_len:expr, $sk_len:expr, $sig_len:expr) => {
             pub mod $modname {
                 use $fips as scheme;
                 use fips204::traits::{KeyGen, SerDes, Signer, Verifier};
+
+                /// Whether `public_key` fails the chain's key structure rule
+                /// (see [`crate::is_weak_public_key`]). Only ML-DSA-65 and
+                /// ML-DSA-87 keys of the exact size are judged.
+                pub fn is_weak_public_key(public_key: &[u8]) -> bool {
+                    crate::is_weak_public_key($name, public_key)
+                }
 
                 pub const PUBLIC_KEY_LEN: usize = $pk_len;
                 pub const SECRET_KEY_LEN: usize = $sk_len;
@@ -306,9 +316,9 @@ pub mod mldsa {
             }
         };
     }
-    mldsa_level!(ml_dsa_44, fips204::ml_dsa_44, 1312, 2560, 2420);
-    mldsa_level!(ml_dsa_65, fips204::ml_dsa_65, 1952, 4032, 3309);
-    mldsa_level!(ml_dsa_87, fips204::ml_dsa_87, 2592, 4896, 4627);
+    mldsa_level!(ml_dsa_44, "ml-dsa-44", fips204::ml_dsa_44, 1312, 2560, 2420);
+    mldsa_level!(ml_dsa_65, "ml-dsa-65", fips204::ml_dsa_65, 1952, 4032, 3309);
+    mldsa_level!(ml_dsa_87, "ml-dsa-87", fips204::ml_dsa_87, 2592, 4896, 4627);
 
     /// QoreChain default signature level (security level 5).
     pub use ml_dsa_87 as default;
@@ -324,22 +334,34 @@ pub mod mlkem {
     /// refuses before the KEM sees them: a key that is not exactly `len` bytes,
     /// and a key whose t_hat part is all zero (it decodes and passes the
     /// FIPS 203 modulus check, but the shared secret encapsulated to it can be
-    /// computed from the ciphertext alone).
-    fn validate_encapsulation_key(public_key: &[u8], len: usize) -> Result<(), &'static str> {
+    /// computed from the ciphertext alone). An ML-KEM-1024 key that fails the
+    /// chain's key structure rule ([`crate::is_weak_public_key`]) is refused
+    /// too; ML-KEM-512 and ML-KEM-768 keys are not judged by it.
+    fn validate_encapsulation_key(name: &str, public_key: &[u8], len: usize) -> Result<(), &'static str> {
         if public_key.len() != len || len <= RHO_LEN {
             return Err("bad public key length");
         }
         if public_key[..len - RHO_LEN].iter().all(|&b| b == 0) {
             return Err("public key refused: its t_hat part is all zero");
         }
+        if crate::is_weak_public_key(name, public_key) {
+            return Err("public key refused: the key's public vector is not the shape an honest key generation produces");
+        }
         Ok(())
     }
 
     macro_rules! mlkem_level {
-        ($modname:ident, $fips:path, $ek_len:expr, $dk_len:expr, $ct_len:expr) => {
+        ($modname:ident, $name:expr, $fips:path, $ek_len:expr, $dk_len:expr, $ct_len:expr) => {
             pub mod $modname {
                 use $fips as scheme;
                 use fips203::traits::{Decaps, Encaps, KeyGen, SerDes};
+
+                /// Whether `public_key` fails the chain's key structure rule
+                /// (see [`crate::is_weak_public_key`]). Only ML-KEM-1024 keys of
+                /// the exact size are judged.
+                pub fn is_weak_public_key(public_key: &[u8]) -> bool {
+                    crate::is_weak_public_key($name, public_key)
+                }
 
                 pub const PUBLIC_KEY_LEN: usize = $ek_len;
                 pub const SECRET_KEY_LEN: usize = $dk_len;
@@ -352,10 +374,11 @@ pub mod mlkem {
                 }
 
                 /// Encapsulate to `public_key` -> `(ciphertext, shared_secret)`.
-                /// Refuses a key that fails `validate_encapsulation_key`; the
+                /// Refuses a key that fails `validate_encapsulation_key` (all-zero
+                /// t_hat; at ML-KEM-1024 also the key structure rule); the
                 /// FIPS 203 modulus check still applies when the key is decoded.
                 pub fn encapsulate(public_key: &[u8]) -> Result<(Vec<u8>, [u8; 32]), &'static str> {
-                    super::validate_encapsulation_key(public_key, PUBLIC_KEY_LEN)?;
+                    super::validate_encapsulation_key($name, public_key, PUBLIC_KEY_LEN)?;
                     let arr: [u8; PUBLIC_KEY_LEN] =
                         public_key.try_into().map_err(|_| "bad public key length")?;
                     let ek = scheme::EncapsKey::try_from_bytes(arr).map_err(|_| "bad public key")?;
@@ -377,12 +400,12 @@ pub mod mlkem {
             }
         };
     }
-    mlkem_level!(ml_kem_512, fips203::ml_kem_512, 800, 1632, 768);
-    mlkem_level!(ml_kem_768, fips203::ml_kem_768, 1184, 2400, 1088);
-    mlkem_level!(ml_kem_1024, fips203::ml_kem_1024, 1568, 3168, 1568);
+    mlkem_level!(ml_kem_512, "ml-kem-512", fips203::ml_kem_512, 800, 1632, 768);
+    mlkem_level!(ml_kem_768, "ml-kem-768", fips203::ml_kem_768, 1184, 2400, 1088);
+    mlkem_level!(ml_kem_1024, "ml-kem-1024", fips203::ml_kem_1024, 1568, 3168, 1568);
 
     /// QoreChain default KEM level (security level 5).
     pub use ml_kem_1024 as default;
 }
 
-pub const VERSION: &str = "0.2.5";
+pub const VERSION: &str = "0.2.6";

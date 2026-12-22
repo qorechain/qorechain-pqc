@@ -58,6 +58,8 @@ const signBytes = hybridSignBytes(version, chainId, b0, authInfo);
 
 Input checking: `verify` (and therefore `batchVerify`) never throws: a wrong-length key or signature, a non-byte message or any other malformed input returns `false`, and so does a public key whose t1 part (every byte after the 32-byte rho) is all zero (`mldsa87.isDegeneratePublicKey(publicKey)` exposes that check). `keygen(seed)`, `sign`, `encapsulate` and `decapsulate` throw an `Error` naming the bad argument and its expected length.
 
+`isWeakPublicKey(name, publicKey)` (and `isWeakPublicKey` on each handle) applies the chain's key structure rule to ML-DSA-65, ML-DSA-87 and ML-KEM-1024 keys and never throws; other levels are not judged. `mlkem1024.encapsulate` refuses a key that fails it.
+
 ## Interop
 
 Every binding (JS, Rust, Go, C, Python, Java) verifies the same vectors in [`/vectors`](https://github.com/qorechain/qorechain-pqc/tree/main/vectors), so a signature produced here verifies in every other language. See the [root README](https://github.com/qorechain/qorechain-pqc#readme).

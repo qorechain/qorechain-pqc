@@ -11,6 +11,12 @@
 import { ml_dsa44, ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
 import { ml_kem512, ml_kem768, ml_kem1024 } from '@noble/post-quantum/ml-kem.js';
 import { shake256 as nobleShake } from '@noble/hashes/sha3.js';
+import { isWeakPublicKey } from './keystructure.js';
+
+// isWeakPublicKey(algorithm, publicKey) -> boolean: the chain's key structure
+// rule (see keystructure.js). Only 'ml-dsa-65', 'ml-dsa-87' and 'ml-kem-1024'
+// keys of the exact size are judged.
+export { isWeakPublicKey };
 
 // Exact FIPS-204 / FIPS-203 sizes, checked before any input reaches the backend
 // so a malformed argument is reported by name instead of surfacing as a raw
@@ -103,6 +109,9 @@ function wrapSig(scheme, name) {
         return false;
       }
     },
+    // isWeakPublicKey(publicKey) -> boolean: whether publicKey fails the chain's
+    // key structure rule. Only ML-DSA-65 and ML-DSA-87 keys are judged.
+    isWeakPublicKey: (publicKey) => isWeakPublicKey(name, publicKey),
   };
 }
 // ML-KEM encapsulation keys end with the 32-byte public-matrix seed rho (all
@@ -113,13 +122,19 @@ const MLKEM_RHO_LEN = 32;
 // keys encapsulate refuses before the KEM sees them: a key that is not exactly
 // the level's size, and a key whose t_hat part is all zero (it decodes and
 // passes the FIPS 203 modulus check, but the shared secret encapsulated to it
-// can be computed from the ciphertext alone).
-function validateEncapsulationKey(fn, publicKey, length) {
+// can be computed from the ciphertext alone). An ML-KEM-1024 key that fails
+// the chain's key structure rule (isWeakPublicKey) is refused too; ML-KEM-512
+// and ML-KEM-768 keys are not judged by it.
+function validateEncapsulationKey(fn, name, publicKey, length) {
   requireBytes(fn, 'publicKey', publicKey, length);
+  let zero = true;
   for (let i = 0; i < publicKey.length - MLKEM_RHO_LEN; i++) {
-    if (publicKey[i] !== 0) return;
+    if (publicKey[i] !== 0) { zero = false; break; }
   }
-  throw new Error(`${fn}: publicKey refused: its t_hat part is all zero`);
+  if (zero) throw new Error(`${fn}: publicKey refused: its t_hat part is all zero`);
+  if (isWeakPublicKey(name, publicKey)) {
+    throw new Error(`${fn}: publicKey refused: the key's public vector is not the shape an honest key generation produces`);
+  }
 }
 
 function wrapKem(scheme, name) {
@@ -135,7 +150,7 @@ function wrapKem(scheme, name) {
     // publicKey fails validateEncapsulationKey; noble still applies the FIPS 203
     // modulus check.
     encapsulate: (publicKey) => {
-      validateEncapsulationKey(`${name}.encapsulate`, publicKey, L.publicKey);
+      validateEncapsulationKey(`${name}.encapsulate`, name, publicKey, L.publicKey);
       return scheme.encapsulate(publicKey);
     },
     decapsulate: (secretKey, cipherText) => {
@@ -143,6 +158,9 @@ function wrapKem(scheme, name) {
       requireBytes(`${name}.decapsulate`, 'cipherText', cipherText, L.cipherText);
       return scheme.decapsulate(cipherText, secretKey);
     },
+    // isWeakPublicKey(publicKey) -> boolean: whether publicKey fails the chain's
+    // key structure rule. Only ML-KEM-1024 keys are judged.
+    isWeakPublicKey: (publicKey) => isWeakPublicKey(name, publicKey),
   };
 }
 
@@ -274,4 +292,4 @@ export function batchVerify(scheme, items) {
   return -1;
 }
 
-export const VERSION = '0.2.5';
+export const VERSION = '0.2.6';

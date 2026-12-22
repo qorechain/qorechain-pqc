@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.2.6] - 2026-12-22
+
+### Behaviour changes
+
+- **ML-KEM-1024 encapsulation refuses public keys with an invalid structure, in every binding.**
+  An encapsulation key whose public vector is not the shape an honest key generation produces
+  is refused with "the key's public vector is not the shape an honest key generation produces".
+  The network refuses such keys too. ML-KEM-512 / 768 keep only the all-zero t_hat check.
+- **Go: `Verify` refuses ML-DSA-65 / ML-DSA-87 public keys with an invalid structure**, next to
+  the all-zero t1 check. For ML-DSA-87 this costs one extra verification per call.
+
+An honest key fails the rule with probability below 1e-62, so key generation, signatures and
+`/vectors` are unchanged.
+
+### Added
+
+- **All bindings: the network's key structure rule (version 2) as a public helper.** Go
+  `IsWeakPublicKey(name, pk)` plus `SigScheme.IsWeakPublicKey` / `KemScheme.IsWeakPublicKey`,
+  C `qpqc_is_weak_public_key(alg, pk, len)`, Python `qorpqc.is_weak_public_key(level, pk)` plus
+  `MlDsa` / `MlKem.is_weak_public_key`, Rust `is_weak_public_key(name, pk)` plus `mldsa::*` /
+  `mlkem::*::is_weak_public_key`, JS `isWeakPublicKey(name, pk)` plus `mldsa*` /
+  `mlkem*.isWeakPublicKey`, Java `Pqc.isWeakPublicKey(level, pk)`. Judged, as on the network:
+  ML-DSA-65 and ML-DSA-87 (every t1 polynomial needs at least 64 of 256 coefficients in
+  [64, 959] and at least 64 in [64, 447] or [576, 959]; for ML-DSA-87 a fixed key structure
+  probe signature must not verify) and ML-KEM-1024 (every t_hat polynomial needs at least 64
+  coefficients in [208, 3120], and its inverse NTT at least 64 coefficients whose centred
+  absolute value is above 208). Other levels, other lengths and unknown names are not judged
+  (C: an unsupported name is `QPQC_ERR`).
+- **Shared key structure vectors.** `vectors/key-structure-v2.json` (verdicts computed by the
+  network; flat copy for C and Java `vectors/key-structure-v2.flat.txt`, from
+  `scripts/gen-key-structure-flat.mjs`), tested in every binding including the probe bytes.
+  The encapsulation tests that used a single non-zero coefficient at ML-KEM-1024 now use
+  ML-KEM-512 / 768 or an honest key.
+
 ## [0.2.5] - unreleased
 
 ### Fixed

@@ -27,7 +27,7 @@ import (
 	"golang.org/x/crypto/sha3"
 )
 
-const Version = "0.2.5"
+const Version = "0.2.6"
 
 // errNoScheme is returned by every method of a SigScheme or KemScheme that has
 // no scheme inside, such as the zero value. Use the package handles (MLDSA87,
@@ -159,7 +159,10 @@ func (sc SigScheme) SignHedged(secretKey, message []byte) ([]byte, error) {
 //
 // A public key of the right size whose t1 part is all zero is refused (see
 // IsDegeneratePublicKey): anyone can produce a signature that verifies under
-// it, and the chain refuses such keys.
+// it, and the chain refuses such keys. So is an ML-DSA-65 or ML-DSA-87 key that
+// fails the chain's key structure rule (see IsWeakPublicKey): its public vector
+// is not the shape an honest key generation produces. For ML-DSA-87 that rule
+// runs one extra verification (the key structure probe) per call.
 func (sc SigScheme) Verify(publicKey, message, signature []byte) bool {
 	if sc.s == nil {
 		return false
@@ -167,7 +170,7 @@ func (sc SigScheme) Verify(publicKey, message, signature []byte) bool {
 	if len(signature) != sc.s.SignatureSize() || len(publicKey) != sc.s.PublicKeySize() {
 		return false
 	}
-	if sc.IsDegeneratePublicKey(publicKey) {
+	if sc.IsDegeneratePublicKey(publicKey) || sc.IsWeakPublicKey(publicKey) {
 		return false
 	}
 	pk, err := sc.s.UnmarshalBinaryPublicKey(publicKey)
@@ -218,7 +221,8 @@ func (kc KemScheme) Keygen() (pub, sec []byte, err error) {
 // Encapsulate to publicKey returns (ciphertext, sharedSecret).
 //
 // publicKey must pass validateEncapsulationKey (exact size, t_hat not all
-// zero) and the FIPS 203 modulus check that decoding performs.
+// zero, and for ML-KEM-1024 the chain's key structure rule) and the FIPS 203
+// modulus check that decoding performs.
 func (kc KemScheme) Encapsulate(publicKey []byte) (ct, ss []byte, err error) {
 	if kc.s == nil {
 		return nil, nil, errNoScheme
@@ -255,20 +259,33 @@ const mlkemRhoSize = 32
 // refuses a key of the wrong size and a key whose t_hat part is all zero: such
 // a key decodes and passes the FIPS 203 modulus check, but the shared secret
 // encapsulated to it is recoverable from the ciphertext alone. The FIPS 203
-// modulus check itself stays in the decoder that runs after this.
+// modulus check itself stays in the decoder that runs after this. An
+// ML-KEM-1024 key that fails the chain's key structure rule (IsWeakPublicKey)
+// is refused as well; ML-KEM-512 and ML-KEM-768 keys are not judged by it.
 func (kc KemScheme) validateEncapsulationKey(publicKey []byte) error {
 	if len(publicKey) != kc.s.PublicKeySize() || len(publicKey) <= mlkemRhoSize {
 		return kem.ErrPubKeySize
 	}
+	zero := true
 	for _, b := range publicKey[:len(publicKey)-mlkemRhoSize] {
 		if b != 0 {
-			return nil
+			zero = false
+			break
 		}
 	}
-	return errZeroEncapsulationKey
+	if zero {
+		return errZeroEncapsulationKey
+	}
+	if kc.IsWeakPublicKey(publicKey) {
+		return errWeakPublicKey
+	}
+	return nil
 }
 
-var errZeroEncapsulationKey = errors.New("pqc: encapsulation key refused: its t_hat part is all zero")
+var (
+	errZeroEncapsulationKey = errors.New("pqc: encapsulation key refused: its t_hat part is all zero")
+	errWeakPublicKey        = errors.New("pqc: key refused: the key's public vector is not the shape an honest key generation produces")
+)
 
 // Shake256 returns a SHAKE-256 (FIPS-202) digest of data with outLen bytes.
 // A negative outLen returns nil (make would panic on it).

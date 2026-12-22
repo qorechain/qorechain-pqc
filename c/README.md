@@ -44,8 +44,10 @@ Every `alg` argument must be one of `ML-DSA-44` / `ML-DSA-65` / `ML-DSA-87` (sig
 `ML-KEM-512` / `ML-KEM-768` / `ML-KEM-1024` (key encapsulation); case is ignored. The library
 refuses any other algorithm name, including the other schemes liboqs ships, with `QPQC_ERR`.
 The ML-KEM `ss_out` buffer is `QPQC_MLKEM_SHARED_SECRET_LEN` (32) bytes. `qpqc_mlkem_encapsulate`
-refuses an encapsulation key whose t_hat part is all zero. `qpqc_mldsa_verify` returns 0 for an
-ML-DSA public key whose t1 part (every byte after the 32-byte rho) is all zero;
+refuses an encapsulation key whose t_hat part is all zero, and an ML-KEM-1024 key that fails
+the chain's key structure rule. `qpqc_is_weak_public_key(alg, pk, len)` applies that rule
+(ML-DSA-65, ML-DSA-87, ML-KEM-1024; 1 = refused, 0 = passes or not judged). `qpqc_mldsa_verify`
+returns 0 for an ML-DSA public key whose t1 part (every byte after the 32-byte rho) is all zero;
 `qpqc_mldsa_is_degenerate_public_key` exposes that check (1 = degenerate, 0 = not, <0 = error).
 
 ## RNG

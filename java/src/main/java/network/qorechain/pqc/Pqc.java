@@ -35,7 +35,7 @@ import org.bouncycastle.pqc.crypto.mlkem.MLKEMPublicKeyParameters;
  * against the shared vectors in {@code /vectors}.
  */
 public final class Pqc {
-    public static final String VERSION = "0.2.5";
+    public static final String VERSION = "0.2.6";
 
     private Pqc() {}
 
@@ -288,6 +288,21 @@ public final class Pqc {
         }
     }
 
+    // ── Key structure rule ───────────────────────────────────────────────────
+
+    /**
+     * Whether {@code publicKey}, a key of {@code level} ("ml-dsa-65",
+     * "ml-dsa-87" or "ml-kem-1024"), fails the chain's key structure rule
+     * (version 2, which includes version 1): its public vector is not the shape
+     * an honest key generation produces. Never throws: any other level, a null
+     * key and a key that is not exactly the level's size return false (they are
+     * not judged here). {@link #mlkemEncapsulate} refuses every ML-KEM-1024 key
+     * this returns true for.
+     */
+    public static boolean isWeakPublicKey(String level, byte[] publicKey) {
+        return KeyStructure.isWeak(level, publicKey);
+    }
+
     // ── ML-KEM (FIPS-203) ────────────────────────────────────────────────────
 
     private static MLKEMParameters mlkemParams(String level) {
@@ -323,27 +338,37 @@ public final class Pqc {
      * {@code length} bytes, and a key whose t_hat part (everything before rho)
      * is all zero. Such a key decodes and passes the FIPS 203 modulus check, but
      * the shared secret encapsulated to it can be computed from the ciphertext
-     * alone.
+     * alone. An ML-KEM-1024 key that fails the chain's key structure rule
+     * ({@link #isWeakPublicKey}) is refused too; ML-KEM-512 and ML-KEM-768 keys
+     * are not judged by it.
      */
-    private static void validateEncapsulationKey(String fn, byte[] publicKey, int length) {
+    private static void validateEncapsulationKey(String fn, String level, byte[] publicKey, int length) {
         requireLength(fn, "publicKey", publicKey, length);
+        boolean zero = true;
         for (int i = 0; i < publicKey.length - MLKEM_RHO_LEN; i++) {
-            if (publicKey[i] != 0) return;
+            if (publicKey[i] != 0) {
+                zero = false;
+                break;
+            }
         }
-        throw new IllegalArgumentException(fn + ": publicKey refused: its t_hat part is all zero");
+        if (zero) throw new IllegalArgumentException(fn + ": publicKey refused: its t_hat part is all zero");
+        if (isWeakPublicKey(level, publicKey)) {
+            throw new IllegalArgumentException(fn + ": publicKey refused: the key's public vector is not the "
+                    + "shape an honest key generation produces");
+        }
     }
 
     /**
      * Encapsulate to {@code publicKey}. Returns {ciphertext, sharedSecret}.
      *
      * @throws IllegalArgumentException if {@code level} is null or unknown, or
-     *     {@code publicKey} is null, not exactly the level's public-key size or
-     *     has an all-zero t_hat part (Bouncy Castle still applies the FIPS 203
-     *     modulus check)
+     *     {@code publicKey} is null, not exactly the level's public-key size,
+     *     has an all-zero t_hat part or (ML-KEM-1024) fails the chain's key
+     *     structure rule (Bouncy Castle still applies the FIPS 203 modulus check)
      */
     public static byte[][] mlkemEncapsulate(String level, byte[] publicKey) {
         requireLevel("mlkemEncapsulate", level);
-        validateEncapsulationKey("mlkemEncapsulate", publicKey, mlkemLengths(level)[0]);
+        validateEncapsulationKey("mlkemEncapsulate", level, publicKey, mlkemLengths(level)[0]);
         MLKEMPublicKeyParameters pk = new MLKEMPublicKeyParameters(mlkemParams(level), publicKey);
         SecretWithEncapsulation enc = new MLKEMGenerator(new SecureRandom()).generateEncapsulated(pk);
         return new byte[][] {enc.getEncapsulation(), enc.getSecret()};

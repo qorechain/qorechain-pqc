@@ -20,7 +20,9 @@ from typing import Callable, Optional, Tuple
 
 import oqs  # liboqs-python
 
-__version__ = "0.2.5"
+from ._keystructure import is_weak_public_key
+
+__version__ = "0.2.6"
 
 # liboqs's ML-DSA signs hedged: it draws the 32-byte FIPS-204 `rnd` from
 # OQS_randombytes, and liboqs has no API to pass rnd in. This module signs
@@ -242,6 +244,12 @@ class MlDsa:
         except Exception:  # noqa: BLE001 - malformed input is "not valid", never an error
             return False
 
+    def is_weak_public_key(self, public_key) -> bool:
+        """Whether ``public_key`` fails the chain's key structure rule (see
+        :func:`qorpqc.is_weak_public_key`). Only ML-DSA-65 and ML-DSA-87 keys of
+        the exact size are judged; any other key returns False."""
+        return is_weak_public_key(self.level, public_key)
+
 
 # ML-KEM encapsulation keys end with the 32-byte public-matrix seed rho (all levels).
 _MLKEM_RHO_LEN = 32
@@ -265,9 +273,10 @@ class MlKem:
 
     def encapsulate(self, public_key: bytes) -> Tuple[bytes, bytes]:
         """Encapsulate to ``public_key`` -> ``(ciphertext, shared_secret)``.
-        Raises ValueError if ``public_key`` is not exactly the level's size or
-        its t_hat part is all zero (see :meth:`_validate_encapsulation_key`);
-        liboqs still applies the FIPS 203 modulus check."""
+        Raises ValueError if ``public_key`` is not exactly the level's size,
+        its t_hat part is all zero, or (ML-KEM-1024) it fails the chain's key
+        structure rule (see :meth:`_validate_encapsulation_key`); liboqs still
+        applies the FIPS 203 modulus check."""
         public_key = self._validate_encapsulation_key(public_key)
         _clear_rng_error()
         with _rng_lock, oqs.KeyEncapsulation(self.alg) as k:
@@ -281,13 +290,24 @@ class MlKem:
         encapsulation key is ByteEncode12(t_hat) || rho (rho = the last 32
         bytes). A key whose t_hat part is all zero decodes and passes the
         FIPS 203 modulus check, but the shared secret encapsulated to it can be
-        computed from the ciphertext alone, so it is refused. Returns the key
-        as bytes."""
+        computed from the ciphertext alone, so it is refused. An ML-KEM-1024
+        key that fails the chain's key structure rule (:meth:`is_weak_public_key`)
+        is refused too; ML-KEM-512 and ML-KEM-768 keys are not judged by it.
+        Returns the key as bytes."""
         fn = f"{self.level}.encapsulate"
         public_key = _require_bytes(fn, "public_key", public_key, self.public_key_len)
         if not any(public_key[:-_MLKEM_RHO_LEN]):
             raise ValueError(f"{fn}: public_key refused: its t_hat part is all zero")
+        if is_weak_public_key(self.level, public_key):
+            raise ValueError(f"{fn}: public_key refused: the key's public vector is not the shape "
+                             "an honest key generation produces")
         return public_key
+
+    def is_weak_public_key(self, public_key) -> bool:
+        """Whether ``public_key`` fails the chain's key structure rule (see
+        :func:`qorpqc.is_weak_public_key`). Only ML-KEM-1024 keys of the exact
+        size are judged; any other key returns False."""
+        return is_weak_public_key(self.level, public_key)
 
     def decapsulate(self, secret_key: bytes, ciphertext: bytes) -> bytes:
         """Decapsulate ``ciphertext`` with ``secret_key`` -> shared secret. Raises

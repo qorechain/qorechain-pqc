@@ -45,6 +45,10 @@ encapsulation key whose t_hat part is all zero. `Verify` returns false for an ML
 key whose t1 part (every byte after the 32-byte rho) is all zero; `IsDegeneratePublicKey`
 exposes that check.
 
+`pqc.IsWeakPublicKey(name, pk)` (and `IsWeakPublicKey` on each handle) applies the chain's key
+structure rule to ML-DSA-65, ML-DSA-87 and ML-KEM-1024 keys; other levels are not judged.
+`Verify` refuses an ML-DSA key that fails it and `Encapsulate` an ML-KEM-1024 key that fails it.
+
 ## Interop
 
 Every binding (JS, Rust, Go, C, Python, Java) verifies the same vectors in [`/vectors`](https://github.com/qorechain/qorechain-pqc/tree/main/vectors). See the [root README](https://github.com/qorechain/qorechain-pqc#readme).

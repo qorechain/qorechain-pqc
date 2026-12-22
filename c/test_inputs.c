@@ -71,8 +71,9 @@ int main(void) {
     }
 
     /* Encapsulation keys: ByteEncode12(t_hat) || rho. A key whose t_hat part is
-     * all zero is refused; a key with one non-zero coefficient is accepted; a
-     * key with a coefficient >= q is still refused by the modulus check. */
+     * all zero is refused; a key with one non-zero coefficient is accepted at
+     * ML-KEM-512 / 768; a key with a coefficient >= q is still refused by the
+     * modulus check. */
     static const struct { const char *alg; size_t len; } KEMS[] = {
         {"ML-KEM-512", 800}, {"ML-KEM-768", 1184}, {"ML-KEM-1024", 1568}};
     for (size_t i = 0; i < N(KEMS); i++) {
@@ -87,12 +88,22 @@ int main(void) {
         memset(ek, 0, sizeof ek);
         EXPECT(qpqc_mlkem_encapsulate(KEMS[i].alg, ek, KEMS[i].len, &ct, &ctl, ss, &ssl) == QPQC_ERR,
                "all-zero key accepted");
+        /* One non-zero coefficient: accepted at ML-KEM-512 / 768, refused at
+         * ML-KEM-1024 by the key structure rule (test_keystructure.c). */
         ek[0] = 1;
         ct = NULL;
-        EXPECT(qpqc_mlkem_encapsulate(KEMS[i].alg, ek, KEMS[i].len, &ct, &ctl, ss, &ssl) == QPQC_OK,
-               "key with a non-zero t_hat refused");
+        int is1024 = KEMS[i].len == 1568;
+        EXPECT((qpqc_mlkem_encapsulate(KEMS[i].alg, ek, KEMS[i].len, &ct, &ctl, ss, &ssl) == QPQC_OK) == !is1024,
+               "key with one non-zero t_hat coefficient");
         qpqc_free(ct, ctl); ct = NULL;
-        ek[0] = 0xff; ek[1] = 0x0f; /* first coefficient 4095 >= q */
+        /* An honest key with its first coefficient set to 4095 >= q: the key
+         * structure rule passes it, the FIPS 203 modulus check does not. */
+        OQS_KEM *kk = OQS_KEM_new(KEMS[i].alg);
+        uint8_t *hsk = kk ? malloc(kk->length_secret_key) : NULL;
+        EXPECT(kk && hsk && OQS_KEM_keypair(kk, ek, hsk) == OQS_SUCCESS, "keypair");
+        free(hsk); OQS_KEM_free(kk);
+        ek[0] = 0xff; ek[1] |= 0x0f;
+        EXPECT(qpqc_is_weak_public_key(KEMS[i].alg, ek, KEMS[i].len) == 0, "modulus test key fails the rule");
         EXPECT(qpqc_mlkem_encapsulate(KEMS[i].alg, ek, KEMS[i].len, &ct, &ctl, ss, &ssl) == QPQC_ERR,
                "key with an unreduced coefficient accepted");
         qpqc_free(ct, ctl); ct = NULL;

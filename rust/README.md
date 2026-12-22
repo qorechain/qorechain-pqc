@@ -40,6 +40,8 @@ let h = pubkey_hash(&pk, 20);
 
 Level modules: `mldsa::{ml_dsa_44, ml_dsa_65, ml_dsa_87}`, `mlkem::{ml_kem_512, ml_kem_768, ml_kem_1024}` (`default` is L5).
 
+`is_weak_public_key(name, pk)` (and `is_weak_public_key` in each level module) applies the chain's key structure rule to ML-DSA-65, ML-DSA-87 and ML-KEM-1024 keys; other levels are not judged. `mlkem::ml_kem_1024::encapsulate` refuses a key that fails it.
+
 ## Interop
 
 Every binding (JS, Rust, Go, C, Python, Java) verifies the same vectors in [`/vectors`](https://github.com/qorechain/qorechain-pqc/tree/main/vectors). See the [root README](https://github.com/qorechain/qorechain-pqc#readme).
